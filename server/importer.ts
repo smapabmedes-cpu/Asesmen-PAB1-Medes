@@ -5,7 +5,7 @@ import type {
   ExamSessionRecord,
   ImportedQuestionDraft,
   QuestionType,
-} from '../src/types/cbt.ts';
+} from '../src/types/cbt';
 
 function normalizeQuestionType(raw: string | undefined): QuestionType {
   const val = (raw || 'PG_BIASA').trim().toUpperCase().replace(/[\s-]+/g, '_');

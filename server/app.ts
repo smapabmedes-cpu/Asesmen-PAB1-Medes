@@ -4,7 +4,7 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, initDatabase, seedSampleDemoData, UPLOADS_DIR } from './db.ts';
+import { db, initDatabase, seedSampleDemoData, UPLOADS_DIR } from './db';
 import {
   buildQuestionTemplateWorkbook,
   buildResultsExcelWorkbook,
@@ -13,8 +13,8 @@ import {
   parseQuestionsFromSpreadsheet,
   parseStudentsFromSpreadsheet,
   parseTeachersFromSpreadsheet,
-} from './importer.ts';
-import { buildItemAnalysis, gradeSessionAnswers, type DbQuestionRow, type DbSessionRow } from './scoring.ts';
+} from './importer';
+import { buildItemAnalysis, gradeSessionAnswers, type DbQuestionRow, type DbSessionRow } from './scoring';
 import {
   deterministicShuffle,
   formatWibReadable,
@@ -28,7 +28,7 @@ import {
   verifyPin,
   type PanelTokenPayload,
   type StudentTokenPayload,
-} from './security.ts';
+} from './security';
 import type {
   ExamSessionRecord,
   QuestionAnswerKey,
@@ -36,7 +36,7 @@ import type {
   QuestionType,
   StudentAnswerValue,
   StudentQuestionView,
-} from '../src/types/cbt.ts';
+} from '../src/types/cbt';
 
 initDatabase();
 

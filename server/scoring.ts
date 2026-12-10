@@ -5,7 +5,7 @@ import type {
   QuestionOptionsPayload,
   QuestionType,
   StudentAnswerValue,
-} from '../src/types/cbt.ts';
+} from '../src/types/cbt';
 
 export interface DbQuestionRow {
   id: string;

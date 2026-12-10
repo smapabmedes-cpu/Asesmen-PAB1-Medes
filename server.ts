@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { app } from './server/app.ts';
+import { app } from './server/app';
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
