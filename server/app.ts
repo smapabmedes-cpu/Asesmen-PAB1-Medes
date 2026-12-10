@@ -876,10 +876,10 @@ app.post('/api/auth/claim-admin-pin', (req, res) => {
     return;
   }
 
-  const row = db.prepare('SELECT admin_pin_hash FROM school_settings WHERE id = 1').get() as {
-    admin_pin_hash: string | null;
-  };
-  if (row.admin_pin_hash) {
+  const row = db.prepare('SELECT admin_pin_hash FROM school_settings WHERE id = 1').get() as
+    | { admin_pin_hash: string | null }
+    | undefined;
+  if (row?.admin_pin_hash) {
     res.status(409).json({ error: 'PIN Admin sudah pernah ditetapkan.' });
     return;
   }
@@ -921,10 +921,10 @@ app.post('/api/auth/login', (req, res) => {
       return;
     }
 
-    const row = db.prepare('SELECT admin_pin_hash FROM school_settings WHERE id = 1').get() as {
-      admin_pin_hash: string | null;
-    };
-    if (!row.admin_pin_hash) {
+    const row = db.prepare('SELECT admin_pin_hash FROM school_settings WHERE id = 1').get() as
+      | { admin_pin_hash: string | null }
+      | undefined;
+    if (!row?.admin_pin_hash) {
       res.status(400).json({ error: 'PIN Admin belum dibuat. Silakan tetapkan PIN Admin terlebih dahulu.' });
       return;
     }
