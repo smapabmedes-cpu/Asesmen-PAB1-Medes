@@ -1,10 +1,11 @@
 import { AlertCircle, ArrowLeft, KeyRound, Lock, ShieldCheck, UserCheck } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import type { AuthSession, SchoolSettings } from '../types/cbt';
-import { isSafeDisplayUrl } from '../utils/formatters';
+import { isSafeDisplayUrl, readJsonSafe } from '../utils/formatters';
 
 interface PanelAuthPageProps {
   school: SchoolSettings;
+  apiError?: string | null;
   onRefreshSchool: () => Promise<void>;
   onAuthenticated: (session: AuthSession) => void;
   onBackToStudentLogin: () => void;
@@ -18,6 +19,7 @@ interface PublicTeacherOption {
 
 export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
   school,
+  apiError,
   onRefreshSchool,
   onAuthenticated,
   onBackToStudentLogin,
@@ -32,7 +34,7 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
 
   useEffect(() => {
     fetch('/api/auth/teachers-public')
-      .then((r) => r.json())
+      .then((r) => readJsonSafe<PublicTeacherOption[]>(r))
       .then((list) => {
         if (Array.isArray(list)) {
           setTeachers(list);
@@ -60,15 +62,17 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: pin.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Gagal menetapkan PIN Admin.');
+      const data = await readJsonSafe<{ token?: string; error?: string }>(res);
+      if (!res.ok || !data.token) {
+        setError(data.error || `Gagal menetapkan PIN Admin (HTTP ${res.status}).`);
         return;
       }
       await onRefreshSchool();
       onAuthenticated({ token: data.token, role: 'ADMIN' });
-    } catch {
-      setError('Gagal terhubung ke server.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Gagal terhubung ke server.'
+      );
     } finally {
       setLoading(false);
     }
@@ -92,9 +96,17 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
           teacherId: mode === 'TEACHER' ? selectedTeacherId || undefined : undefined,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Autentikasi ditolak.');
+      const data = await readJsonSafe<{
+        token?: string;
+        role?: 'ADMIN' | 'TEACHER';
+        teacherId?: string;
+        teacherName?: string;
+        subject?: string;
+        allowImageUpload?: boolean;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data.token || !data.role) {
+        setError(data.error || `Autentikasi ditolak (HTTP ${res.status}).`);
         return;
       }
       onAuthenticated({
@@ -105,8 +117,10 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
         subject: data.subject,
         allowImageUpload: data.allowImageUpload,
       });
-    } catch {
-      setError('Gagal terhubung ke server.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Gagal terhubung ke server.'
+      );
     } finally {
       setLoading(false);
     }
@@ -161,6 +175,13 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
           <p className="mt-1 text-xs text-slate-500">
             Pemisahan hak akses ketat antara Administrator Sekolah dan Guru Mata Pelajaran.
           </p>
+
+          {apiError && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <span>{apiError}</span>
+            </div>
+          )}
 
           <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
             <button

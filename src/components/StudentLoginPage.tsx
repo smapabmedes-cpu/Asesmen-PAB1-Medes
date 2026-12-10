@@ -11,8 +11,13 @@ import {
   User,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import type { ActiveStudentExamPayload, SchoolSettings, Student } from '../types/cbt';
-import { isSafeDisplayUrl } from '../utils/formatters';
+import type {
+  ActiveStudentExamPayload,
+  SchoolSettings,
+  Student,
+  StudentAnswerValue,
+} from '../types/cbt';
+import { isSafeDisplayUrl, readJsonSafe } from '../utils/formatters';
 
 interface StudentLoginPageProps {
   school: SchoolSettings;
@@ -54,18 +59,26 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
       setLookupError(null);
       try {
         const res = await fetch(`/api/student/lookup?nisn=${encodeURIComponent(trimmed)}`);
-        const data = await res.json();
-        if (!res.ok) {
+        const data = await readJsonSafe<{
+          student?: Student;
+          participant_number?: string;
+          error?: string;
+        }>(res);
+        if (!res.ok || !data.student) {
           setLookupStudent(null);
           setParticipantNumber('');
           setLookupError(data.error || 'NISN tidak terdaftar.');
         } else {
           setLookupStudent(data.student);
-          setParticipantNumber(data.participant_number);
+          setParticipantNumber(data.participant_number || '');
           setLookupError(null);
         }
-      } catch {
-        setLookupError('Gagal menghubungi server untuk verifikasi NISN.');
+      } catch (err) {
+        setLookupError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menghubungi server untuk verifikasi NISN.'
+        );
       } finally {
         setLookupLoading(false);
       }
@@ -92,8 +105,12 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
           token: tokenInput.trim().toUpperCase(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await readJsonSafe<{
+        session_token?: string;
+        exam?: ActiveStudentExamPayload;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data.exam || !data.session_token) {
         setSubmitError(data.error || 'Gagal memulai sesi ujian.');
         return;
       }
@@ -104,7 +121,7 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
         const savedRaw = localStorage.getItem(localKey);
         if (savedRaw) {
           const saved = JSON.parse(savedRaw) as {
-            answers?: Record<string, unknown>;
+            answers?: Record<string, StudentAnswerValue>;
             doubtful?: Record<string, boolean>;
             audio_plays?: Record<string, number>;
             remaining_seconds?: number;
@@ -121,8 +138,10 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
       }
 
       setPendingExam({ sessionToken: data.session_token, exam: data.exam });
-    } catch {
-      setSubmitError('Koneksi ke server gagal. Periksa jaringan Anda.');
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Koneksi ke server gagal. Periksa jaringan Anda.'
+      );
     } finally {
       setSubmitLoading(false);
     }

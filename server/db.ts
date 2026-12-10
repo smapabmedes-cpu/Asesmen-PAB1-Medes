@@ -4,7 +4,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { offsetWibDateTimeLocal } from './security.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+function resolveWritableDataDir(): string {
+  if (process.env.CBT_DATA_DIR?.trim()) {
+    return path.resolve(process.env.CBT_DATA_DIR.trim());
+  }
+  if (process.env.VERCEL) {
+    return '/tmp/cbt-data';
+  }
+  const localDir = path.resolve(process.cwd(), 'data');
+  try {
+    fs.mkdirSync(localDir, { recursive: true });
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    return '/tmp/cbt-data';
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 
 if (!fs.existsSync(DATA_DIR)) {

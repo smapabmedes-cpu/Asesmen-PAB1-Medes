@@ -5,6 +5,7 @@ import { StudentExamView } from './components/StudentExamView';
 import { StudentLoginPage } from './components/StudentLoginPage';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import type { ActiveStudentExamPayload, AuthSession, SchoolSettings } from './types/cbt';
+import { readJsonSafe } from './utils/formatters';
 
 type AppRoute = 'STUDENT_LOGIN' | 'STUDENT_EXAM' | 'PANEL_AUTH' | 'ADMIN_PANEL' | 'TEACHER_PANEL';
 
@@ -25,6 +26,7 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>('STUDENT_LOGIN');
   const [school, setSchool] = useState<SchoolSettings>(DEFAULT_SCHOOL);
   const [loadingSchool, setLoadingSchool] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const [studentSessionToken, setStudentSessionToken] = useState<string>('');
   const [activeExam, setActiveExam] = useState<ActiveStudentExamPayload | null>(null);
@@ -35,12 +37,17 @@ export default function App() {
   const refreshSchool = useCallback(async () => {
     try {
       const res = await fetch('/api/public/school');
-      if (res.ok) {
-        const data = await res.json();
-        setSchool(data);
+      if (!res.ok) {
+        setApiError(`Server API merespons HTTP ${res.status}.`);
+        return;
       }
-    } catch {
-      // Keep default fallback
+      const data = await readJsonSafe<SchoolSettings>(res);
+      setSchool(data);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Gagal terhubung ke layanan backend /api.'
+      );
     } finally {
       setLoadingSchool(false);
     }
@@ -76,6 +83,7 @@ export default function App() {
     return (
       <PanelAuthPage
         school={school}
+        apiError={apiError}
         onRefreshSchool={refreshSchool}
         onAuthenticated={(session) => {
           setPanelAuth(session);

@@ -1,10 +1,21 @@
 import crypto from 'node:crypto';
 
-// Ephemeral fallback secret for signing Bearer tokens in memory if SESSION_SECRET is unset
+// Ephemeral fallback secret for single-process local runtime if SESSION_SECRET is unset
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SECRET;
+  if (process.env.SESSION_SECRET?.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (process.env.VERCEL) {
+    const seed =
+      process.env.VERCEL_PROJECT_ID ||
+      process.env.VERCEL_GIT_REPO_ID ||
+      process.env.VERCEL_URL ||
+      'cbt-vercel-session';
+    return crypto.createHash('sha256').update(`cbt-token-secret:${seed}`).digest('hex');
+  }
+  return EPHEMERAL_SECRET;
 }
 
 export function hashPin(pin: string): string {

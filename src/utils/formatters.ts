@@ -124,3 +124,14 @@ export function exportResultsToCsv(sessions: ExamSessionRecord[], filename = 'Re
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export async function readJsonSafe<T = Record<string, unknown>>(res: Response): Promise<T> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.toLowerCase().includes('application/json')) {
+    throw new Error(
+      `Server API tidak mengembalikan JSON (HTTP ${res.status}). Pastikan layanan backend /api aktif.`
+    );
+  }
+  return (await res.json()) as T;
+}
+
