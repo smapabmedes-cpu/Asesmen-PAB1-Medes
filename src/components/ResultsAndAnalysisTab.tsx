@@ -1,7 +1,15 @@
 import { BarChart3, Download, FileSpreadsheet, RotateCcw, Search } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  gradePendingSessionsForStaff,
+  listExamPackages,
+  listExamSessions,
+  listQuestionsWithKeys,
+  resetExamSession,
+} from '../services/firestoreCbt';
 import type { AuthSession, ExamPackage, ExamSessionRecord, ItemAnalysisRow } from '../types/cbt';
 import { exportResultsToCsv, exportResultsToExcel, formatWibDateTime } from '../utils/formatters';
+import { buildItemAnalysis } from '../utils/scoring';
 
 interface ResultsAndAnalysisTabProps {
   auth: AuthSession;
@@ -29,18 +37,15 @@ export const ResultsAndAnalysisTab: React.FC<ResultsAndAnalysisTabProps> = ({
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
 
   const loadBaseData = useCallback(async () => {
-    const [pkgRes, sesRes] = await Promise.all([
-      fetch('/api/packages', { headers: { Authorization: `Bearer ${auth.token}` } }),
-      fetch('/api/admin/sessions', { headers: { Authorization: `Bearer ${auth.token}` } }),
+    const [pkgList, rawSessions] = await Promise.all([
+      listExamPackages(auth),
+      listExamSessions(auth),
     ]);
-    const pkgList = await pkgRes.json();
-    const sesList = await sesRes.json();
-    if (Array.isArray(pkgList)) {
-      setPackages(pkgList);
-      setAnalysisPkgId((prev) => (prev && pkgList.some((p) => p.id === prev) ? prev : pkgList[0]?.id || ''));
-    }
-    if (Array.isArray(sesList)) setSessions(sesList);
-  }, [auth.token]);
+    const gradedSessions = await gradePendingSessionsForStaff(rawSessions);
+    setPackages(pkgList);
+    setAnalysisPkgId((prev) => (prev && pkgList.some((p) => p.id === prev) ? prev : pkgList[0]?.id || ''));
+    setSessions(gradedSessions);
+  }, [auth]);
 
   useEffect(() => {
     loadBaseData();
@@ -50,16 +55,31 @@ export const ResultsAndAnalysisTab: React.FC<ResultsAndAnalysisTabProps> = ({
     if (!analysisPkgId) return;
     setLoadingAnalysis(true);
     try {
-      const res = await fetch(`/api/packages/${analysisPkgId}/item-analysis`, {
-        headers: { Authorization: `Bearer ${auth.token}` },
-      });
-      const data = await res.json();
-      setAnalysisRows(Array.isArray(data.items) ? data.items : []);
-      setAnalysisParticipants(Number(data.total_participants || 0));
+      const pkgQuestions = await listQuestionsWithKeys(analysisPkgId);
+      const pkgSessions = sessions.filter((s) => s.package_id === analysisPkgId);
+      const finishedCount = pkgSessions.filter((s) => s.status !== 'IN_PROGRESS').length;
+      const items = buildItemAnalysis(
+        pkgQuestions.map((q) => ({
+          id: q.id,
+          question_type: q.question_type,
+          prompt: q.prompt,
+          options: q.options,
+          answer_key: q.answer_key || { correct: '' },
+          weight: q.weight,
+          order_index: q.order_index,
+        })),
+        pkgSessions.map((s) => ({
+          id: s.id,
+          answers: s.answers,
+          status: s.status,
+        }))
+      );
+      setAnalysisRows(items);
+      setAnalysisParticipants(finishedCount);
     } finally {
       setLoadingAnalysis(false);
     }
-  }, [analysisPkgId, auth.token]);
+  }, [analysisPkgId, sessions]);
 
   useEffect(() => {
     if (subTab === 'ANALISIS' && analysisPkgId) {
@@ -101,12 +121,8 @@ export const ResultsAndAnalysisTab: React.FC<ResultsAndAnalysisTabProps> = ({
   }, [sessions, selectedPkgId, filterClass, filterMajor, searchQuery, sortBy]);
 
   const handleDeleteSession = async (id: string) => {
-    await fetch(`/api/admin/sessions/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
+    await resetExamSession(id);
     await loadBaseData();
-    if (subTab === 'ANALISIS') await loadItemAnalysis();
   };
 
   return (

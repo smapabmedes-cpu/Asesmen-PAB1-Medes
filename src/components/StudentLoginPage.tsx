@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   CheckCircle2,
@@ -5,28 +6,36 @@ import {
   GraduationCap,
   KeyRound,
   Lock,
+  LogOut,
   Monitor,
   Play,
   ShieldCheck,
-  User,
+  User as UserIcon,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { lookupStudentByNisn, startOrResumeStudentExam } from '../services/firestoreCbt';
 import type {
   ActiveStudentExamPayload,
   SchoolSettings,
   Student,
   StudentAnswerValue,
 } from '../types/cbt';
-import { isSafeDisplayUrl, readJsonSafe } from '../utils/formatters';
+import { isSafeDisplayUrl } from '../utils/formatters';
 
 interface StudentLoginPageProps {
   school: SchoolSettings;
+  firebaseUser: User | null;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
   onStartExam: (sessionToken: string, exam: ActiveStudentExamPayload) => void;
   onOpenPanelAuth: () => void;
 }
 
 export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
   school,
+  firebaseUser,
+  onGoogleSignIn,
+  onGoogleSignOut,
   onStartExam,
   onOpenPanelAuth,
 }) => {
@@ -37,6 +46,7 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
+  const [authBusy, setAuthBusy] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -45,9 +55,11 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
     exam: ActiveStudentExamPayload;
   } | null>(null);
 
+  const isSignedIn = Boolean(firebaseUser && firebaseUser.emailVerified);
+
   useEffect(() => {
     const trimmed = nisn.trim();
-    if (trimmed.length < 4) {
+    if (!isSignedIn || trimmed.length < 4) {
       setLookupStudent(null);
       setParticipantNumber('');
       setLookupError(null);
@@ -58,26 +70,21 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
       setLookupLoading(true);
       setLookupError(null);
       try {
-        const res = await fetch(`/api/student/lookup?nisn=${encodeURIComponent(trimmed)}`);
-        const data = await readJsonSafe<{
-          student?: Student;
-          participant_number?: string;
-          error?: string;
-        }>(res);
-        if (!res.ok || !data.student) {
+        const res = await lookupStudentByNisn(trimmed, school.participant_no_template);
+        if (!res) {
           setLookupStudent(null);
           setParticipantNumber('');
-          setLookupError(data.error || 'NISN tidak terdaftar.');
+          setLookupError('NISN tidak terdaftar pada database sekolah.');
         } else {
-          setLookupStudent(data.student);
-          setParticipantNumber(data.participant_number || '');
+          setLookupStudent(res.student);
+          setParticipantNumber(res.participant_number);
           setLookupError(null);
         }
       } catch (err) {
         setLookupError(
           err instanceof Error
             ? err.message
-            : 'Gagal menghubungi server untuk verifikasi NISN.'
+            : 'Gagal memeriksa NISN ke Cloud Firestore.'
         );
       } finally {
         setLookupLoading(false);
@@ -85,11 +92,44 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [nisn]);
+  }, [nisn, isSignedIn, school.participant_no_template]);
+
+  const handleSwitchAccount = async () => {
+    setAuthBusy(true);
+    setSubmitError(null);
+    try {
+      await onGoogleSignOut();
+      await onGoogleSignIn();
+    } catch {
+      // User closed popup
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLoginGoogleClick = async () => {
+    setAuthBusy(true);
+    setSubmitError(null);
+    try {
+      await onGoogleSignIn();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? `Gagal login Google: ${err.message}`
+          : 'Popup login Google dibatalkan atau diblokir browser.'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      setSubmitError('Silakan masuk dengan akun Google terlebih dahulu.');
+      return;
+    }
     if (!nisn.trim() || !tokenInput.trim()) {
       setSubmitError('Masukkan NISN dan Token Mata Pelajaran terlebih dahulu.');
       return;
@@ -97,26 +137,15 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
 
     setSubmitLoading(true);
     try {
-      const res = await fetch('/api/student/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nisn: nisn.trim(),
-          token: tokenInput.trim().toUpperCase(),
-        }),
-      });
-      const data = await readJsonSafe<{
-        session_token?: string;
-        exam?: ActiveStudentExamPayload;
-        error?: string;
-      }>(res);
-      if (!res.ok || !data.exam || !data.session_token) {
-        setSubmitError(data.error || 'Gagal memulai sesi ujian.');
-        return;
-      }
+      const exam = await startOrResumeStudentExam(
+        firebaseUser,
+        nisn.trim(),
+        tokenInput.trim().toUpperCase(),
+        school
+      );
 
       // Instant localStorage recovery merge
-      const localKey = `cbt_session_${data.exam.session_id}`;
+      const localKey = `cbt_session_${exam.session_id}`;
       try {
         const savedRaw = localStorage.getItem(localKey);
         if (savedRaw) {
@@ -126,21 +155,21 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
             audio_plays?: Record<string, number>;
             remaining_seconds?: number;
           };
-          data.exam.answers = { ...(data.exam.answers || {}), ...(saved.answers || {}) };
-          data.exam.doubtful = { ...(data.exam.doubtful || {}), ...(saved.doubtful || {}) };
-          data.exam.audio_plays = { ...(data.exam.audio_plays || {}), ...(saved.audio_plays || {}) };
+          exam.answers = { ...(exam.answers || {}), ...(saved.answers || {}) };
+          exam.doubtful = { ...(exam.doubtful || {}), ...(saved.doubtful || {}) };
+          exam.audio_plays = { ...(exam.audio_plays || {}), ...(saved.audio_plays || {}) };
           if (typeof saved.remaining_seconds === 'number' && saved.remaining_seconds > 0) {
-            data.exam.remaining_seconds = Math.min(data.exam.remaining_seconds, saved.remaining_seconds);
+            exam.remaining_seconds = Math.min(exam.remaining_seconds, saved.remaining_seconds);
           }
         }
       } catch {
         // Ignore corrupted cache
       }
 
-      setPendingExam({ sessionToken: data.session_token, exam: data.exam });
+      setPendingExam({ sessionToken: exam.session_id, exam });
     } catch (err) {
       setSubmitError(
-        err instanceof Error ? err.message : 'Koneksi ke server gagal. Periksa jaringan Anda.'
+        err instanceof Error ? err.message : 'Gagal memulai sesi ujian di Cloud Firestore.'
       );
     } finally {
       setSubmitLoading(false);
@@ -166,8 +195,8 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       {/* Clean White Top Header matching reference screenshot */}
-      <header className="bg-white border-b border-slate-200 px-6 py-3">
-        <div className="mx-auto max-w-7xl flex items-center justify-between gap-6">
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3">
+        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={logoSrc}
@@ -185,15 +214,31 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
             </div>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {firebaseUser?.email && (
+              <span className="hidden md:inline text-xs font-medium text-slate-600">
+                {firebaseUser.email}
+              </span>
+            )}
             <button
               type="button"
               onClick={onOpenPanelAuth}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
             >
               <Lock className="h-4 w-4 text-slate-500" />
               Panel Admin / Guru
             </button>
+            {firebaseUser && (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleSwitchAccount}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+              >
+                <LogOut className="h-4 w-4 text-slate-500" />
+                Ganti Akun
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -233,7 +278,7 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
                     <div>
                       <h2 className="text-sm font-semibold text-white">Sinkronisasi Waktu &amp; Pengawas</h2>
                       <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                        Jawaban tersimpan otomatis setiap 20 detik, sisa waktu berjalan sesuai jadwal paket, dan terhubung langsung dengan panel pengawas ruang.
+                        Jawaban tersimpan otomatis setiap 20 detik ke Cloud Firestore, sisa waktu berjalan sesuai jadwal paket, dan terhubung langsung dengan panel pengawas ruang.
                       </p>
                     </div>
                   </div>
@@ -272,113 +317,154 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
                   Pastikan NISN, kelas, jurusan, dan token sesuai dengan kartu ujian.
                 </p>
 
-                <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
-                  {/* NISN */}
-                  <div>
-                    <label htmlFor="nisn-input" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <GraduationCap className="h-4 w-4 text-slate-500" />
-                      <span>NISN Peserta</span>
-                    </label>
-                    <input
-                      id="nisn-input"
-                      type="text"
-                      inputMode="numeric"
-                      value={nisn}
-                      onChange={(e) => setNisn(e.target.value)}
-                      placeholder="Ketik NISN Anda (contoh: 0081234501)..."
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      required
-                    />
-                    {lookupLoading && (
-                      <p className="mt-1 text-xs text-slate-500">Memuat data peserta...</p>
-                    )}
-                    {lookupError && (
-                      <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-red-600">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                        {lookupError}
+                {!isSignedIn ? (
+                  <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50/70 p-6 space-y-4">
+                    <div className="space-y-1.5">
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        Masuk Akun Google Terlebih Dahulu
+                      </h3>
+                      <p className="text-xs leading-relaxed text-slate-600">
+                        Demi keamanan dan pemulihan sesi otomatis di Cloud Firestore, silakan masuk dengan akun Google sekolah/pribadi (atau akun Belajar.id) sebelum memasukkan NISN.
                       </p>
-                    )}
-                    {lookupStudent && (
-                      <p className="mt-1 text-xs font-medium text-emerald-700">
-                        ✓ Terverifikasi · No. Peserta: <span className="font-mono">{participantNumber}</span> · {lookupStudent.room} ({lookupStudent.status})
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Nama Lengkap (auto-populated) */}
-                  <div>
-                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <User className="h-4 w-4 text-slate-500" />
-                      <span>Nama Lengkap</span>
-                    </label>
-                    <input
-                      type="text"
-                      readOnly
-                      value={lookupStudent?.full_name || ''}
-                      placeholder="Terisi otomatis setelah memasukkan NISN"
-                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Kelas & Jurusan (2 columns) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">Kelas</label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={lookupStudent?.class_name || ''}
-                        placeholder="Contoh: X TKJ 1"
-                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
-                      />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">Jurusan</label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={lookupStudent?.major || ''}
-                        placeholder="Contoh: TKJ / OTO"
-                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Token Mata Pelajaran */}
-                  <div>
-                    <label htmlFor="token-input" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <KeyRound className="h-4 w-4 text-slate-500" />
-                      <span>Token Mata Pelajaran</span>
-                    </label>
-                    <input
-                      id="token-input"
-                      type="text"
-                      value={tokenInput}
-                      onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
-                      placeholder="Masukkan Token dari Guru Mapel (contoh: ANBK26)"
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      required
-                    />
-                  </div>
-
-                  {submitError && (
-                    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                      <span>{submitError}</span>
-                    </div>
-                  )}
-
-                  <div className="pt-2">
                     <button
-                      type="submit"
-                      disabled={submitLoading}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60 transition-colors"
+                      type="button"
+                      disabled={authBusy}
+                      onClick={handleLoginGoogleClick}
+                      className="w-full inline-flex items-center justify-center gap-2.5 rounded-lg bg-[#1D4ED8] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60 transition-colors"
                     >
-                      <Play className="h-4 w-4 fill-current" />
-                      {submitLoading ? 'Memverifikasi Sesi...' : 'Mulai Ujian'}
+                      <UserIcon className="h-4 w-4" />
+                      {authBusy ? 'Membuka Login Google...' : 'Masuk dengan Akun Google'}
                     </button>
+                    {submitError && (
+                      <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                        <span>{submitError}</span>
+                      </div>
+                    )}
                   </div>
-                </form>
+                ) : (
+                  <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2 text-xs text-emerald-900">
+                      <span className="truncate">
+                        Akun Google aktif: <strong className="font-mono">{firebaseUser?.email}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleSwitchAccount}
+                        className="font-semibold text-[#1D4ED8] hover:underline shrink-0"
+                      >
+                        Ganti
+                      </button>
+                    </div>
+
+                    {/* NISN */}
+                    <div>
+                      <label htmlFor="nisn-input" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <GraduationCap className="h-4 w-4 text-slate-500" />
+                        <span>NISN Peserta</span>
+                      </label>
+                      <input
+                        id="nisn-input"
+                        type="text"
+                        inputMode="numeric"
+                        value={nisn}
+                        onChange={(e) => setNisn(e.target.value)}
+                        placeholder="Ketik NISN Anda (contoh: 0081234501)..."
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        required
+                      />
+                      {lookupLoading && (
+                        <p className="mt-1 text-xs text-slate-500">Memuat data peserta dari Firestore...</p>
+                      )}
+                      {lookupError && (
+                        <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-red-600">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          {lookupError}
+                        </p>
+                      )}
+                      {lookupStudent && (
+                        <p className="mt-1 text-xs font-medium text-emerald-700">
+                          ✓ Terverifikasi · No. Peserta: <span className="font-mono">{participantNumber}</span> · {lookupStudent.room} ({lookupStudent.status})
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Nama Lengkap (auto-populated) */}
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <UserIcon className="h-4 w-4 text-slate-500" />
+                        <span>Nama Lengkap</span>
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={lookupStudent?.full_name || ''}
+                        placeholder="Terisi otomatis setelah memasukkan NISN"
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Kelas & Jurusan (2 columns) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">Kelas</label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={lookupStudent?.class_name || ''}
+                          placeholder="Contoh: X TKJ 1"
+                          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">Jurusan</label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={lookupStudent?.major || ''}
+                          placeholder="Contoh: TKJ / OTO"
+                          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Token Mata Pelajaran */}
+                    <div>
+                      <label htmlFor="token-input" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <KeyRound className="h-4 w-4 text-slate-500" />
+                        <span>Token Mata Pelajaran</span>
+                      </label>
+                      <input
+                        id="token-input"
+                        type="text"
+                        value={tokenInput}
+                        onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
+                        placeholder="Masukkan Token dari Guru Mapel (contoh: ANBK26)"
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        required
+                      />
+                    </div>
+
+                    {submitError && (
+                      <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                        <span>{submitError}</span>
+                      </div>
+                    )}
+
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        disabled={submitLoading}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60 transition-colors"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        {submitLoading ? 'Memverifikasi Sesi...' : 'Mulai Ujian'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
 
               <div className="mt-8 border-t border-slate-100 pt-4 flex items-center justify-between text-xs text-slate-400">

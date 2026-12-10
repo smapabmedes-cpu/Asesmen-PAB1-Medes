@@ -26,6 +26,29 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { PRIMARY_ADMIN_EMAIL } from '../firebase';
+import {
+  assignStudentsRoom,
+  createOrUpdateStudent,
+  createTeacher,
+  deleteStudent,
+  deleteTeacher,
+  forceFinishAllSessions,
+  forceFinishSession,
+  gradePendingSessionsForStaff,
+  importStudentsBulk,
+  importTeachersBulk,
+  listExamPackages,
+  listExamSessions,
+  listStudents,
+  listTeachers,
+  saveSchoolSettings,
+  seedDemoDataToFirestore,
+  sendProctorWarning,
+  subscribeExamSessions,
+  toggleStudentStatus,
+  updateTeacher,
+} from '../services/firestoreCbt';
 import type {
   AuthSession,
   ExamPackage,
@@ -34,6 +57,11 @@ import type {
   Student,
   Teacher,
 } from '../types/cbt';
+import {
+  downloadTeachersExcel,
+  parseStudentsFromFile,
+  parseTeachersFromFile,
+} from '../utils/clientImporter';
 import {
   formatCountdown,
   formatParticipantNumberClient,
@@ -94,7 +122,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     default_token: school.default_token,
     default_duration: school.default_duration,
     show_score_to_student: school.show_score_to_student,
-    new_admin_pin: '',
   });
   const [idSavedMsg, setIdSavedMsg] = useState<string | null>(null);
 
@@ -104,6 +131,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     nip: '',
     name_with_title: '',
     subject: '',
+    email: '',
     pin: '',
     allow_image_upload: false,
   });
@@ -140,36 +168,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
 
   const loadTeachers = useCallback(async () => {
-    const res = await fetch('/api/admin/teachers', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    const data = await res.json();
-    if (Array.isArray(data)) setTeachers(data);
-  }, [auth.token]);
+    const data = await listTeachers();
+    setTeachers(data);
+  }, []);
 
   const loadStudents = useCallback(async () => {
-    const res = await fetch('/api/admin/students', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    const data = await res.json();
-    if (Array.isArray(data)) setStudents(data);
-  }, [auth.token]);
+    const data = await listStudents();
+    setStudents(data);
+  }, []);
 
   const loadPackages = useCallback(async () => {
-    const res = await fetch('/api/packages', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    const data = await res.json();
-    if (Array.isArray(data)) setPackages(data);
-  }, [auth.token]);
+    const data = await listExamPackages(auth);
+    setPackages(data);
+  }, [auth]);
 
   const loadSessions = useCallback(async () => {
-    const res = await fetch('/api/admin/sessions', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    const data = await res.json();
-    if (Array.isArray(data)) setSessions(data);
-  }, [auth.token]);
+    const list = await listExamSessions(auth);
+    const graded = await gradePendingSessionsForStaff(list);
+    setSessions(graded);
+  }, [auth]);
 
   useEffect(() => {
     loadTeachers();
@@ -178,35 +195,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     loadSessions();
   }, [loadTeachers, loadStudents, loadPackages, loadSessions]);
 
-  // Real-time SSE monitor stream + 15s fallback refresh when liveSync is enabled
+  // Real-time Firestore monitor listener when liveSync is enabled
   useEffect(() => {
     if (!liveSync) return;
-    const es = new EventSource(`/api/admin/monitor/stream?token=${encodeURIComponent(auth.token)}`);
-    es.addEventListener('monitor_update', () => {
-      loadSessions();
+    const unsub = subscribeExamSessions(auth, async (list) => {
+      const graded = await gradePendingSessionsForStaff(list);
+      setSessions(graded);
     });
-    const poll = setInterval(loadSessions, 15000);
-    return () => {
-      es.close();
-      clearInterval(poll);
-    };
-  }, [auth.token, liveSync, loadSessions]);
+    return () => unsub();
+  }, [auth, liveSync]);
 
   const handleLoadDemoData = async () => {
     setSeedBusy(true);
     setMonitorMsg(null);
     try {
-      const res = await fetch('/api/admin/seed-demo', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${auth.token}` },
-      });
-      const data = await res.json();
-      if (res.ok) {
-        await Promise.all([loadStudents(), loadPackages(), loadTeachers()]);
-        setMonitorMsg(
-          `Data contoh berhasil dimuat (${data.studentsAdded || 0} siswa & ${data.packagesAdded || 0} paket AKM baru ditambahkan, token: ANBK26).`
-        );
-      }
+      const data = await seedDemoDataToFirestore(auth.uid || '');
+      await Promise.all([loadStudents(), loadPackages(), loadTeachers()]);
+      setMonitorMsg(
+        `Data contoh berhasil dimuat ke Cloud Firestore (${data.studentsAdded} siswa & ${data.packagesAdded} paket AKM baru ditambahkan, token: ANBK26).`
+      );
+    } catch (err) {
+      setMonitorMsg(err instanceof Error ? err.message : 'Gagal memuat data contoh.');
     } finally {
       setSeedBusy(false);
     }
@@ -216,75 +225,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
     setIdSavedMsg(null);
-    const res = await fetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify(idForm),
-    });
-    if (res.ok) {
-      await onRefreshSchool();
-      setIdForm((p) => ({ ...p, new_admin_pin: '' }));
-      setIdSavedMsg('Identitas sekolah dan konfigurasi berhasil disimpan.');
-    }
-  };
-
-  const handleUploadSchoolLogo = async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await fetch('/api/media/upload', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${auth.token}` },
-      body: fd,
-    });
-    const data = await res.json();
-    if (res.ok && data.url) {
-      setIdForm((p) => ({ ...p, logo_url: data.url }));
-    }
+    await saveSchoolSettings(auth.uid || '', idForm);
+    await onRefreshSchool();
+    setIdSavedMsg('Identitas sekolah dan konfigurasi berhasil disimpan ke Cloud Firestore.');
   };
 
   // Teachers CRUD + Bulk Import + Excel Export
   const handleCreateTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     setTeacherMsg(null);
-    const res = await fetch('/api/admin/teachers', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify(teacherForm),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setTeacherMsg(data.error || 'Gagal menambah guru.');
-      return;
+    try {
+      await createTeacher(auth.uid || '', {
+        nip: teacherForm.nip,
+        name_with_title: teacherForm.name_with_title,
+        subject: teacherForm.subject,
+        email: teacherForm.email,
+        pin_code: teacherForm.pin,
+        allow_image_upload: teacherForm.allow_image_upload,
+      });
+      setTeacherForm({
+        nip: '',
+        name_with_title: '',
+        subject: '',
+        email: '',
+        pin: '',
+        allow_image_upload: false,
+      });
+      setTeacherMsg('Data guru berhasil disimpan ke Cloud Firestore.');
+      await loadTeachers();
+    } catch (err) {
+      setTeacherMsg(err instanceof Error ? err.message : 'Gagal menambah guru.');
     }
-    setTeacherForm({ nip: '', name_with_title: '', subject: '', pin: '', allow_image_upload: false });
-    setTeacherMsg('Data guru berhasil ditambahkan.');
-    await loadTeachers();
   };
 
   const handleImportTeachersFile = async (file: File) => {
     setTeacherBusy(true);
     setTeacherMsg(null);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await fetch('/api/admin/teachers/import', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${auth.token}` },
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setTeacherMsg(data.error || 'Gagal mengimpor file guru.');
-      } else {
-        setTeacherMsg(`${data.imported} data guru berhasil diimpor dari berkas.`);
-        await loadTeachers();
+      const parsed = await parseTeachersFromFile(file);
+      if (parsed.length === 0) {
+        setTeacherMsg('Tidak ada baris data guru yang valid pada berkas tersebut.');
+        return;
       }
+      const imported = await importTeachersBulk(auth.uid || '', parsed);
+      setTeacherMsg(`${imported} data guru berhasil diimpor ke Cloud Firestore.`);
+      await loadTeachers();
+    } catch (err) {
+      setTeacherMsg(err instanceof Error ? err.message : 'Gagal mengimpor file guru.');
     } finally {
       setTeacherBusy(false);
     }
@@ -307,92 +294,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       nip: string;
       name_with_title: string;
       subject: string;
-      pin: string;
+      email: string;
+      pin_code: string;
       allow_image_upload: boolean;
     }> = [];
 
     for (const line of lines) {
       const sep = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
       const cols = line.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
-      if (cols.length < 4) continue;
+      if (cols.length < 3) continue;
       if (cols[0].toLowerCase().includes('nip') && cols[1].toLowerCase().includes('nama')) {
         continue;
       }
-      const allowRaw = (cols[4] || '').toLowerCase();
+      const hasEmailAtCol3 = (cols[3] || '').includes('@');
+      const email = hasEmailAtCol3 ? cols[3].toLowerCase() : (cols[4] || '').includes('@') ? cols[4].toLowerCase() : '';
+      const pin = hasEmailAtCol3 ? (cols[4] || '123456') : (cols[3] || '123456');
+      const allowRaw = (hasEmailAtCol3 ? cols[5] : cols[4] || '').toLowerCase();
       const allowImg = ['ya', 'yes', '1', 'true', 'aktif', 'izin', 'diizinkan'].includes(allowRaw);
       parsedRows.push({
         nip: cols[0],
         name_with_title: cols[1],
         subject: cols[2],
-        pin: cols[3],
+        email,
+        pin_code: pin,
         allow_image_upload: allowImg,
       });
     }
 
     if (parsedRows.length === 0) {
-      setTeacherMsg('Format baris tidak terbaca. Gunakan format: NIP, Nama & Gelar, Mapel, PIN, IzinGambar (opsional).');
+      setTeacherMsg(
+        'Format baris tidak terbaca. Gunakan format: NIP, Nama & Gelar, Mapel, Email Google, PIN, IzinGambar (opsional).'
+      );
       return;
     }
 
     setTeacherBusy(true);
     try {
-      const res = await fetch('/api/admin/teachers/import-rows', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${auth.token}`,
-        },
-        body: JSON.stringify({ rows: parsedRows }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setTeacherMsg(data.error || 'Gagal menyimpan data tempel.');
-      } else {
-        setTeacherPasteText('');
-        setTeacherMsg(`${data.imported} data guru berhasil disimpan.`);
-        await loadTeachers();
-      }
+      const imported = await importTeachersBulk(auth.uid || '', parsedRows);
+      setTeacherPasteText('');
+      setTeacherMsg(`${imported} data guru berhasil disimpan ke Cloud Firestore.`);
+      await loadTeachers();
+    } catch (err) {
+      setTeacherMsg(err instanceof Error ? err.message : 'Gagal menyimpan data tempel.');
     } finally {
       setTeacherBusy(false);
     }
   };
 
   const handleDownloadTeachersExcel = async () => {
-    const res = await fetch('/api/admin/teachers/export-excel', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    if (!res.ok) {
-      setTeacherMsg('Gagal mengunduh file Excel daftar guru.');
-      return;
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Daftar_Guru_CBT.xlsx';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    await downloadTeachersExcel(teachers);
   };
 
   const handleToggleTeacherImage = async (t: Teacher) => {
-    await fetch(`/api/admin/teachers/${t.id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({ allow_image_upload: !t.allow_image_upload }),
-    });
+    await updateTeacher(t, { allow_image_upload: !t.allow_image_upload });
     await loadTeachers();
   };
 
-  const handleDeleteTeacher = async (id: string) => {
-    await fetch(`/api/admin/teachers/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
+  const handleDeleteTeacher = async (t: Teacher) => {
+    await deleteTeacher(t);
     await loadTeachers();
   };
 
@@ -400,59 +359,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     setStudentMsg(null);
-    const res = await fetch('/api/admin/students', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify(studentForm),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStudentMsg(data.error || 'Gagal menambah siswa.');
-      return;
+    try {
+      await createOrUpdateStudent(auth.uid || '', {
+        ...studentForm,
+        seat_order: students.length + 1,
+      });
+      setStudentForm((p) => ({ ...p, nisn: '', full_name: '' }));
+      setStudentMsg('Siswa berhasil ditambahkan ke Cloud Firestore.');
+      await loadStudents();
+    } catch (err) {
+      setStudentMsg(err instanceof Error ? err.message : 'Gagal menambah siswa.');
     }
-    setStudentForm((p) => ({ ...p, nisn: '', full_name: '' }));
-    setStudentMsg('Siswa berhasil ditambahkan.');
-    await loadStudents();
   };
 
   const handleImportStudents = async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await fetch('/api/admin/students/import', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${auth.token}` },
-      body: fd,
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setStudentMsg(`${data.imported} data siswa berhasil diimpor / diperbarui.`);
+    try {
+      const parsed = await parseStudentsFromFile(file);
+      if (parsed.length === 0) {
+        setStudentMsg('Tidak ada data siswa yang valid pada berkas.');
+        return;
+      }
+      const imported = await importStudentsBulk(auth.uid || '', parsed, students.length);
+      setStudentMsg(`${imported} data siswa berhasil diimpor / diperbarui di Cloud Firestore.`);
       await loadStudents();
-    } else {
-      setStudentMsg(data.error || 'Gagal mengimpor siswa.');
+    } catch (err) {
+      setStudentMsg(err instanceof Error ? err.message : 'Gagal mengimpor siswa.');
     }
   };
 
   const handleToggleStudentStatus = async (s: Student) => {
     const next = s.status === 'AKTIF' ? 'NONAKTIF' : 'AKTIF';
-    await fetch(`/api/admin/students/${s.id}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({ status: next }),
-    });
+    await toggleStudentStatus(s.id, next);
     await loadStudents();
   };
 
   const handleDeleteStudent = async (id: string) => {
-    await fetch(`/api/admin/students/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
+    await deleteStudent(id);
     await loadStudents();
   };
 
@@ -470,64 +412,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleAssignRooms = async () => {
     if (selectedStudentIds.size === 0 || !targetRoomName.trim()) return;
-    const res = await fetch('/api/admin/students/assign-room', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({
-        student_ids: [...selectedStudentIds],
-        room: targetRoomName.trim(),
-        session_shift: targetShiftName.trim(),
-      }),
-    });
-    if (res.ok) {
-      setRoomMsg(`${selectedStudentIds.size} siswa berhasil digabungkan ke ${targetRoomName} (${targetShiftName}).`);
-      setSelectedStudentIds(new Set());
-      await loadStudents();
-    }
+    await assignStudentsRoom([...selectedStudentIds], targetRoomName.trim(), targetShiftName.trim());
+    setRoomMsg(
+      `${selectedStudentIds.size} siswa berhasil digabungkan ke ${targetRoomName} (${targetShiftName}).`
+    );
+    setSelectedStudentIds(new Set());
+    await loadStudents();
   };
 
   // Real-time monitoring actions
   const handleSendWarning = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!warnTarget) return;
-    const res = await fetch(`/api/admin/sessions/${warnTarget.id}/warn`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({ message: warnMessage }),
-    });
-    if (res.ok) {
-      setMonitorMsg(`Peringatan terkirim (memicu alarm & pop-up) ke layar ${warnTarget.student_name}.`);
-      setWarnTarget(null);
-      await loadSessions();
-    }
+    await sendProctorWarning(warnTarget.id, warnTarget.warning_seq || 0, warnMessage);
+    setMonitorMsg(`Peringatan terkirim (memicu alarm & pop-up) ke layar ${warnTarget.student_name}.`);
+    setWarnTarget(null);
+    await loadSessions();
   };
 
-  const handleForceFinishOne = async (sessionId: string, name: string) => {
-    await fetch(`/api/admin/sessions/${sessionId}/force-finish`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    setMonitorMsg(`Ujian peserta ${name} dihentikan paksa dan nilainya telah direkap.`);
+  const handleForceFinishOne = async (s: ExamSessionRecord) => {
+    await forceFinishSession(s);
+    setMonitorMsg(`Ujian peserta ${s.student_name} dihentikan paksa dan nilainya telah direkap.`);
     await loadSessions();
   };
 
   const handleForceFinishAll = async () => {
-    const res = await fetch('/api/admin/sessions/force-finish-all', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({}),
-    });
-    const data = await res.json();
-    setMonitorMsg(`${data.finished_count || 0} sesi ujian yang sedang berjalan diselesaikan secara serentak.`);
+    const finishedCount = await forceFinishAllSessions(activeSessions);
+    setMonitorMsg(`${finishedCount} sesi ujian yang sedang berjalan diselesaikan secara serentak.`);
     await loadSessions();
   };
 
@@ -861,7 +772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleForceFinishOne(s.id, s.student_name)}
+                                  onClick={() => handleForceFinishOne(s)}
                                   className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
                                 >
                                   <StopCircle className="h-3.5 w-3.5" />
@@ -923,28 +834,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-medium text-slate-700">Logo Sekolah (URL atau Unggah)</label>
-                    <div className="mt-1 flex flex-wrap items-center gap-3">
-                      <input
-                        type="text"
-                        value={idForm.logo_url}
-                        onChange={(e) => setIdForm((p) => ({ ...p, logo_url: e.target.value }))}
-                        className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-xs"
-                      />
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-semibold hover:bg-slate-100">
-                        <Upload className="h-3.5 w-3.5" />
-                        Unggah Logo
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadSchoolLogo(f);
-                          }}
-                        />
-                      </label>
-                    </div>
+                    <label className="block font-medium text-slate-700">
+                      URL Logo Sekolah (HTTPS atau aset bawaan)
+                    </label>
+                    <input
+                      type="text"
+                      value={idForm.logo_url}
+                      onChange={(e) => setIdForm((p) => ({ ...p, logo_url: e.target.value }))}
+                      placeholder="https://... atau /src/assets/images/school_emblem_logo_1796796355286.jpg"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-xs"
+                    />
                   </div>
 
                   <div className="sm:col-span-2">
@@ -996,20 +895,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
 
-                  {!school.admin_env_override && (
-                    <div className="sm:col-span-2">
-                      <label className="block font-medium text-slate-700">
-                        Ubah PIN Admin (Opsional, kosongkan jika tidak diubah)
-                      </label>
-                      <input
-                        type="password"
-                        value={idForm.new_admin_pin}
-                        onChange={(e) => setIdForm((p) => ({ ...p, new_admin_pin: e.target.value }))}
-                        placeholder="Minimal 4 karakter"
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono"
-                      />
-                    </div>
-                  )}
+                  <div className="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-950">
+                    <strong>Autentikasi Cloud Firestore:</strong> Panel Admin Sekolah diamankan menggunakan Google Sign-In (<span className="font-mono">{auth.email || PRIMARY_ADMIN_EMAIL}</span>).
+                  </div>
                 </div>
 
                 <label className="flex items-center gap-2.5 pt-2 cursor-pointer">
@@ -1108,7 +996,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 {teacherMode === 'SINGLE' ? (
                   <form onSubmit={handleCreateTeacher} className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
                           NIP / Kode Guru
@@ -1154,14 +1042,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
+                          Email Google Guru
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          value={teacherForm.email}
+                          onChange={(e) =>
+                            setTeacherForm((p) => ({ ...p, email: e.target.value }))
+                          }
+                          placeholder="guru@sekolah.sch.id"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-xs focus:border-[#1D4ED8] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
                           PIN Login Guru
                         </label>
                         <input
-                          type="password"
+                          type="text"
                           required
                           value={teacherForm.pin}
                           onChange={(e) => setTeacherForm((p) => ({ ...p, pin: e.target.value }))}
-                          placeholder="Buat PIN unik (min. 4)"
+                          placeholder="Contoh: 123456"
                           className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-xs focus:border-[#1D4ED8] focus:outline-none"
                         />
                       </div>
@@ -1197,7 +1100,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           Unggah File Excel (.xlsx) atau CSV (.csv)
                         </div>
                         <div className="mt-0.5">
-                          Urutan kolom: <code className="font-mono">NIP | Nama Lengkap | Mapel | PIN | Izin Gambar (Ya/Tidak)</code>
+                          Urutan kolom: <code className="font-mono">NIP | Nama Lengkap | Mapel | Email | PIN | Izin Gambar (Ya/Tidak)</code>
                         </div>
                       </div>
                       <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1e40af] whitespace-nowrap">
@@ -1227,7 +1130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           value={teacherPasteText}
                           onChange={(e) => setTeacherPasteText(e.target.value)}
                           placeholder={
-                            'SRT\tSAIDAH RISKY TANJUNG, S.KOM\tINFORMATIKA\t123429\tTidak\nFS\tFATNIKA SIREGAR, S.PD\tBAHASA INGGRIS\t123438\tYa'
+                            'SRT\tSAIDAH RISKY TANJUNG, S.KOM\tINFORMATIKA\tsaidah@guru.smk.belajar.id\t123429\tTidak\nFS\tFATNIKA SIREGAR, S.PD\tBAHASA INGGRIS\tfatnika@guru.smk.belajar.id\t123438\tYa'
                           }
                           className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-[#1D4ED8] focus:outline-none"
                         />
@@ -1260,7 +1163,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="py-3 px-4">NIP / Kode</th>
                       <th className="py-3 px-4">Nama Guru</th>
                       <th className="py-3 px-4">Mata Pelajaran</th>
-                      <th className="py-3 px-4">Status PIN</th>
+                      <th className="py-3 px-4">Email Google &amp; PIN</th>
                       <th className="py-3 px-4">Izin Sisip Gambar</th>
                       <th className="py-3 px-4 text-right">Aksi</th>
                     </tr>
@@ -1281,7 +1184,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="py-3 px-4 text-slate-700">{t.subject}</td>
                           <td className="py-3 px-4 font-mono text-xs text-slate-600">
-                            Terkonfigurasi
+                            <div>{t.email || <span className="text-amber-700">(Belum ada email)</span>}</div>
+                            <div className="text-slate-400">PIN: {t.pin_code || '123456'}</div>
                           </td>
                           <td className="py-3 px-4">
                             <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium">
@@ -1303,7 +1207,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <td className="py-3 px-4 text-right">
                             <button
                               type="button"
-                              onClick={() => handleDeleteTeacher(t.id)}
+                              onClick={() => handleDeleteTeacher(t)}
                               className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
                               title="Hapus Guru"
                             >

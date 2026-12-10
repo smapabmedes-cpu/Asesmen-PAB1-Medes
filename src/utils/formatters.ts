@@ -1,4 +1,5 @@
 import type { ExamSessionRecord } from '../types/cbt';
+import { downloadResultsExcel } from './clientImporter';
 
 export function formatCountdown(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -36,7 +37,7 @@ export function formatWibDateTime(str: string | null | undefined): string {
 export function isSafeDisplayUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
-  if (trimmed.startsWith('/api/uploads/') || trimmed.startsWith('/src/assets/')) {
+  if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) {
     return !trimmed.includes('..');
   }
   try {
@@ -75,25 +76,10 @@ export function formatParticipantNumberClient(
 
 export async function exportResultsToExcel(
   sessions: ExamSessionRecord[],
-  authToken: string,
+  _authToken: string,
   filename = 'Rekap_Nilai_CBT.xlsx'
 ) {
-  const res = await fetch('/api/results/export-excel', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify({ sessions }),
-  });
-  if (!res.ok) return;
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  await downloadResultsExcel(sessions, filename);
 }
 
 export function exportResultsToCsv(sessions: ExamSessionRecord[], filename = 'Rekap_Nilai_CBT.csv') {
@@ -123,15 +109,5 @@ export function exportResultsToCsv(sessions: ExamSessionRecord[], filename = 'Re
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-export async function readJsonSafe<T = Record<string, unknown>>(res: Response): Promise<T> {
-  const ct = res.headers.get('content-type') || '';
-  if (!ct.toLowerCase().includes('application/json')) {
-    throw new Error(
-      `Server API tidak mengembalikan JSON (HTTP ${res.status}). Pastikan layanan backend /api aktif.`
-    );
-  }
-  return (await res.json()) as T;
 }
 

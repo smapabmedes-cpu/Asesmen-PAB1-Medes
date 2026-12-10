@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Global school identity, branding, and default CBT exam settings.",
+      "type": "object",
+      "properties": {
+        "school_name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "header_subtitle": { "type": "string", "maxLength": 200 },
+        "portal_title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "logo_url": { "type": "string", "maxLength": 500 },
+        "participant_no_template": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "default_token": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "default_duration": { "type": "number" },
+        "show_score_to_student": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "school_name",
+        "header_subtitle",
+        "portal_title",
+        "logo_url",
+        "participant_no_template",
+        "default_token",
+        "default_duration",
+        "show_score_to_student",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Delegated school administrator accounts authorized to manage the CBT system.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "displayName": { "type": "string", "maxLength": 150 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "addedByUid", "createdAt"]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Subject teacher accounts with isolated question bank access and optional image permission.",
+      "type": "object",
+      "properties": {
+        "nip": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name_with_title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 180 },
+        "pin_code": { "type": "string", "maxLength": 32 },
+        "allow_image_upload": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "nip",
+        "name_with_title",
+        "subject",
+        "email",
+        "pin_code",
+        "allow_image_upload",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Registered CBT exam participant indexed by NISN.",
+      "type": "object",
+      "properties": {
+        "nisn": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "grade_level": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "major": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "class_name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "room": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "session_shift": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
+        "seat_order": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "nisn",
+        "full_name",
+        "grade_level",
+        "major",
+        "class_name",
+        "room",
+        "session_shift",
+        "status",
+        "seat_order",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamPackage": {
+      "title": "ExamPackage",
+      "description": "Exam package metadata, schedule, randomization flags, and ownership.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "target_grade": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "target_major": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "token": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "duration_minutes": { "type": "number" },
+        "start_time": { "type": "string", "maxLength": 40 },
+        "end_time": { "type": "string", "maxLength": 40 },
+        "randomize_questions": { "type": "boolean" },
+        "randomize_options": { "type": "boolean" },
+        "teacher_id": { "type": "string", "maxLength": 128 },
+        "teacher_email": { "type": "string", "maxLength": 180 },
+        "teacher_name": { "type": "string", "maxLength": 150 },
+        "is_active": { "type": "boolean" },
+        "question_count": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "title",
+        "subject",
+        "target_grade",
+        "target_major",
+        "token",
+        "duration_minutes",
+        "start_time",
+        "end_time",
+        "randomize_questions",
+        "randomize_options",
+        "teacher_id",
+        "teacher_email",
+        "teacher_name",
+        "is_active",
+        "question_count",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamTokenLookup": {
+      "title": "ExamTokenLookup",
+      "description": "Direct-lookup mapping from an uppercase exam token to its exam package ID.",
+      "type": "object",
+      "properties": {
+        "package_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "is_active": { "type": "boolean" },
+        "teacher_email": { "type": "string", "maxLength": 180 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["package_id", "is_active", "teacher_email", "ownerUid", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Student-safe question prompt, media URLs, and option choices without answer keys.",
+      "type": "object",
+      "properties": {
+        "package_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacher_email": { "type": "string", "maxLength": 180 },
+        "question_type": { "type": "string", "enum": ["PG_BIASA", "PG_KOMPLEKS", "BENAR_SALAH", "MENJODOHKAN"] },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "image_url": { "type": "string", "maxLength": 1000 },
+        "audio_url": { "type": "string", "maxLength": 1000 },
+        "audio_max_plays": { "type": "number" },
+        "options": { "type": "object" },
+        "weight": { "type": "number" },
+        "order_index": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "package_id",
+        "teacher_email",
+        "question_type",
+        "prompt",
+        "image_url",
+        "audio_url",
+        "audio_max_plays",
+        "options",
+        "weight",
+        "order_index",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestionAnswerKey": {
+      "title": "QuestionAnswerKey",
+      "description": "Isolated answer key stored separately from student-readable question data.",
+      "type": "object",
+      "properties": {
+        "package_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "question_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "question_type": { "type": "string", "enum": ["PG_BIASA", "PG_KOMPLEKS", "BENAR_SALAH", "MENJODOHKAN"] },
+        "answer_key": { "type": "object" },
+        "weight": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "package_id",
+        "question_id",
+        "question_type",
+        "answer_key",
+        "weight",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Active or finished student exam attempt with auto-saved answers, violations, and scores.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 180 },
+        "package_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "package_title": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "package_teacher_email": { "type": "string", "maxLength": 180 },
+        "student_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nisn": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "student_name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "class_name": { "type": "string", "maxLength": 60 },
+        "major": { "type": "string", "maxLength": 40 },
+        "room": { "type": "string", "maxLength": 60 },
+        "question_order": { "type": "array" },
+        "option_order": { "type": "object" },
+        "answers": { "type": "object" },
+        "doubtful": { "type": "object" },
+        "audio_plays": { "type": "object" },
+        "violations": { "type": "number" },
+        "violation_logs": { "type": "array" },
+        "warning_message": { "type": "string", "maxLength": 500 },
+        "warning_seq": { "type": "number" },
+        "status": { "type": "string", "enum": ["IN_PROGRESS", "COMPLETED", "DISQUALIFIED", "FORCE_FINISHED"] },
+        "remaining_seconds": { "type": "number" },
+        "started_at": { "type": "string", "maxLength": 50 },
+        "last_sync_at": { "type": "string", "maxLength": 50 },
+        "finished_at": { "type": "string", "maxLength": 50 },
+        "score": { "type": "number" },
+        "max_score": { "type": "number" },
+        "correct_count": { "type": "number" },
+        "total_questions": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerEmail",
+        "package_id",
+        "package_title",
+        "subject",
+        "package_teacher_email",
+        "student_id",
+        "nisn",
+        "student_name",
+        "class_name",
+        "major",
+        "room",
+        "question_order",
+        "option_order",
+        "answers",
+        "doubtful",
+        "audio_plays",
+        "violations",
+        "violation_logs",
+        "warning_message",
+        "warning_seq",
+        "status",
+        "remaining_seconds",
+        "started_at",
+        "last_sync_at",
+        "finished_at",
+        "score",
+        "max_score",
+        "correct_count",
+        "total_questions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeacherRegistry": {
+      "title": "TeacherRegistry",
+      "description": "Email-keyed teacher authorization index for Firestore rules verification.",
+      "type": "object",
+      "properties": {
+        "teacher_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "allow_image_upload": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacher_id", "email", "allow_image_upload", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/settings/school": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "Singleton school configuration document."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Additional administrator accounts authorized by the primary admin."
+    },
+    "/teacher_registry/{emailKey}": {
+      "schema": { "$ref": "#/entities/TeacherRegistry" },
+      "description": "Email-keyed authorization index for verified teachers."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "Teacher profiles and permissions."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student roster indexed by NISN."
+    },
+    "/exam_packages/{packageId}": {
+      "schema": { "$ref": "#/entities/ExamPackage" },
+      "description": "Exam package definitions and schedules."
+    },
+    "/exam_tokens/{tokenCode}": {
+      "schema": { "$ref": "#/entities/ExamTokenLookup" },
+      "description": "Direct-get mapping from uppercase exam token to package ID."
+    },
+    "/exam_packages/{packageId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Student-safe exam questions under a package."
+    },
+    "/exam_packages/{packageId}/answer_keys/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionAnswerKey" },
+      "description": "Private answer keys readable only by admins and owning teachers."
+    },
+    "/exam_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Per-student exam session attempts, answers, violations, and scores."
+    }
+  }
+}

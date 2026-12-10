@@ -1,53 +1,35 @@
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { PanelAuthPage } from './components/PanelAuthPage';
 import { StudentExamView } from './components/StudentExamView';
 import { StudentLoginPage } from './components/StudentLoginPage';
 import { TeacherDashboard } from './components/TeacherDashboard';
+import { auth, signInWithGoogle, signOutFirebase } from './firebase';
+import { DEFAULT_SCHOOL_SETTINGS, fetchSchoolSettings } from './services/firestoreCbt';
 import type { ActiveStudentExamPayload, AuthSession, SchoolSettings } from './types/cbt';
-import { readJsonSafe } from './utils/formatters';
 
 type AppRoute = 'STUDENT_LOGIN' | 'STUDENT_EXAM' | 'PANEL_AUTH' | 'ADMIN_PANEL' | 'TEACHER_PANEL';
 
-const DEFAULT_SCHOOL: SchoolSettings = {
-  school_name: 'SMA / SMK Negeri 1 Nusantara',
-  header_subtitle: 'Asesmen Nasional & Evaluasi Belajar Berbasis Komputer',
-  portal_title: 'Sistem Asesmen Sekolah SMA/SMK',
-  logo_url: '/src/assets/images/school_emblem_logo_1796796355286.jpg',
-  participant_no_template: '{KELAS}-{JURUSAN}-{NO4}',
-  default_token: 'ANBK26',
-  default_duration: 90,
-  show_score_to_student: true,
-  admin_pin_configured: false,
-  admin_env_override: false,
-};
-
 export default function App() {
   const [route, setRoute] = useState<AppRoute>('STUDENT_LOGIN');
-  const [school, setSchool] = useState<SchoolSettings>(DEFAULT_SCHOOL);
+  const [school, setSchool] = useState<SchoolSettings>(DEFAULT_SCHOOL_SETTINGS);
   const [loadingSchool, setLoadingSchool] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   const [studentSessionToken, setStudentSessionToken] = useState<string>('');
   const [activeExam, setActiveExam] = useState<ActiveStudentExamPayload | null>(null);
 
-  // Admin & Teacher Bearer token held strictly in React memory (never localStorage)
+  // Admin & Teacher session held in React memory
   const [panelAuth, setPanelAuth] = useState<AuthSession | null>(null);
 
   const refreshSchool = useCallback(async () => {
     try {
-      const res = await fetch('/api/public/school');
-      if (!res.ok) {
-        setApiError(`Server API merespons HTTP ${res.status}.`);
-        return;
-      }
-      const data = await readJsonSafe<SchoolSettings>(res);
+      const data = await fetchSchoolSettings();
       setSchool(data);
-      setApiError(null);
-    } catch (err) {
-      setApiError(
-        err instanceof Error ? err.message : 'Gagal terhubung ke layanan backend /api.'
-      );
+    } catch {
+      // Fall back to default branding if offline
     } finally {
       setLoadingSchool(false);
     }
@@ -57,10 +39,30 @@ export default function App() {
     refreshSchool();
   }, [refreshSchool]);
 
-  if (loadingSchool) {
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setPanelAuth(null);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    await signInWithGoogle();
+  }, []);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setPanelAuth(null);
+    await signOutFirebase();
+  }, []);
+
+  if (loadingSchool || !authReady) {
     return (
       <div className="min-h-screen bg-[#F3F4F6] flex items-center justify-center text-sm font-medium text-slate-600">
-        Memuat Sistem Asesmen Sekolah...
+        Menghubungkan ke Cloud Firestore...
       </div>
     );
   }
@@ -83,8 +85,9 @@ export default function App() {
     return (
       <PanelAuthPage
         school={school}
-        apiError={apiError}
-        onRefreshSchool={refreshSchool}
+        firebaseUser={firebaseUser}
+        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignOut={handleGoogleSignOut}
         onAuthenticated={(session) => {
           setPanelAuth(session);
           setRoute(session.role === 'ADMIN' ? 'ADMIN_PANEL' : 'TEACHER_PANEL');
@@ -124,6 +127,9 @@ export default function App() {
   return (
     <StudentLoginPage
       school={school}
+      firebaseUser={firebaseUser}
+      onGoogleSignIn={handleGoogleSignIn}
+      onGoogleSignOut={handleGoogleSignOut}
       onStartExam={(token, exam) => {
         setStudentSessionToken(token);
         setActiveExam(exam);

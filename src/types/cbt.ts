@@ -26,6 +26,8 @@ export interface Teacher {
   nip: string;
   name_with_title: string;
   subject: string;
+  email?: string;
+  pin_code?: string;
   allow_image_upload: boolean;
   created_at: string;
 }
@@ -58,6 +60,7 @@ export interface ExamPackage {
   randomize_questions: boolean;
   randomize_options: boolean;
   teacher_id: string | null;
+  teacher_email?: string;
   teacher_name?: string | null;
   is_active: boolean;
   question_count?: number;
@@ -215,6 +218,8 @@ export interface ItemAnalysisRow {
 export interface AuthSession {
   token: string;
   role: 'ADMIN' | 'TEACHER';
+  uid?: string;
+  email?: string;
   teacherId?: string;
   teacherName?: string;
   subject?: string;

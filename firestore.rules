@@ -1,0 +1,502 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'smapabmedes@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function teacherRegistryKey() {
+      return request.auth.token.email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function isRegisteredTeacher() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/teacher_registry/$(teacherRegistryKey()));
+    }
+
+    // Entity Validators (Validation Blueprints)
+    function isValidSchoolSettings(data) {
+      return data.keys().hasAll([
+          'school_name', 'header_subtitle', 'portal_title', 'logo_url',
+          'participant_no_template', 'default_token', 'default_duration',
+          'show_score_to_student', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'school_name', 'header_subtitle', 'portal_title', 'logo_url',
+          'participant_no_template', 'default_token', 'default_duration',
+          'show_score_to_student', 'updatedByUid', 'updatedAt'
+        ])
+        && data.school_name is string && data.school_name.size() >= 1 && data.school_name.size() <= 150
+        && data.header_subtitle is string && data.header_subtitle.size() <= 200
+        && data.portal_title is string && data.portal_title.size() >= 1 && data.portal_title.size() <= 150
+        && data.logo_url is string && data.logo_url.size() <= 500
+        && data.participant_no_template is string && data.participant_no_template.size() >= 1 && data.participant_no_template.size() <= 80
+        && data.default_token is string && data.default_token.size() >= 2 && data.default_token.size() <= 24
+        && data.default_duration is number && data.default_duration >= 5 && data.default_duration <= 360
+        && data.show_score_to_student is bool
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedByUid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'addedByUid', 'createdAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() <= 150
+        && data.addedByUid is string && data.addedByUid == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function isValidTeacherRegistry(data) {
+      return data.keys().hasAll(['teacher_id', 'email', 'allow_image_upload', 'updatedAt'])
+        && data.keys().hasOnly(['teacher_id', 'email', 'allow_image_upload', 'updatedAt'])
+        && isValidId(data.teacher_id)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.allow_image_upload is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTeacher(data) {
+      return data.keys().hasAll([
+          'nip', 'name_with_title', 'subject', 'email', 'pin_code',
+          'allow_image_upload', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nip', 'name_with_title', 'subject', 'email', 'pin_code',
+          'allow_image_upload', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.nip is string && data.nip.size() >= 1 && data.nip.size() <= 64
+        && data.name_with_title is string && data.name_with_title.size() >= 1 && data.name_with_title.size() <= 150
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.email is string && data.email.size() <= 180
+        && data.pin_code is string && data.pin_code.size() <= 32
+        && data.allow_image_upload is bool
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll([
+          'nisn', 'full_name', 'grade_level', 'major', 'class_name',
+          'room', 'session_shift', 'status', 'seat_order',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nisn', 'full_name', 'grade_level', 'major', 'class_name',
+          'room', 'session_shift', 'status', 'seat_order',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.nisn) && data.nisn == studentId && data.nisn.size() >= 4 && data.nisn.size() <= 40
+        && data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 150
+        && data.grade_level is string && data.grade_level.size() >= 1 && data.grade_level.size() <= 20
+        && data.major is string && data.major.size() >= 1 && data.major.size() <= 40
+        && data.class_name is string && data.class_name.size() >= 1 && data.class_name.size() <= 60
+        && data.room is string && data.room.size() >= 1 && data.room.size() <= 60
+        && data.session_shift is string && data.session_shift.size() >= 1 && data.session_shift.size() <= 40
+        && data.status in ['AKTIF', 'NONAKTIF']
+        && data.seat_order is number && data.seat_order >= 0 && data.seat_order <= 100000
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExamPackage(data) {
+      return data.keys().hasAll([
+          'code', 'title', 'subject', 'target_grade', 'target_major', 'token',
+          'duration_minutes', 'start_time', 'end_time', 'randomize_questions',
+          'randomize_options', 'teacher_id', 'teacher_email', 'teacher_name',
+          'is_active', 'question_count', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'title', 'subject', 'target_grade', 'target_major', 'token',
+          'duration_minutes', 'start_time', 'end_time', 'randomize_questions',
+          'randomize_options', 'teacher_id', 'teacher_email', 'teacher_name',
+          'is_active', 'question_count', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.target_grade is string && data.target_grade.size() >= 1 && data.target_grade.size() <= 60
+        && data.target_major is string && data.target_major.size() >= 1 && data.target_major.size() <= 60
+        && data.token is string && data.token.size() >= 3 && data.token.size() <= 32
+        && data.duration_minutes is number && data.duration_minutes >= 5 && data.duration_minutes <= 360
+        && data.start_time is string && data.start_time.size() <= 40
+        && data.end_time is string && data.end_time.size() <= 40
+        && data.randomize_questions is bool
+        && data.randomize_options is bool
+        && data.teacher_id is string && data.teacher_id.size() <= 128
+        && data.teacher_email is string && data.teacher_email.size() <= 180
+        && data.teacher_name is string && data.teacher_name.size() <= 150
+        && data.is_active is bool
+        && data.question_count is number && data.question_count >= 0 && data.question_count <= 500
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExamToken(data) {
+      return data.keys().hasAll(['package_id', 'is_active', 'teacher_email', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['package_id', 'is_active', 'teacher_email', 'ownerUid', 'updatedAt'])
+        && isValidId(data.package_id)
+        && data.is_active is bool
+        && data.teacher_email is string && data.teacher_email.size() <= 180
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidQuestion(data, pkgId) {
+      return data.keys().hasAll([
+          'package_id', 'teacher_email', 'question_type', 'prompt',
+          'image_url', 'audio_url', 'audio_max_plays', 'options',
+          'weight', 'order_index', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'package_id', 'teacher_email', 'question_type', 'prompt',
+          'image_url', 'audio_url', 'audio_max_plays', 'options',
+          'weight', 'order_index', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.package_id) && data.package_id == pkgId
+        && data.teacher_email is string && data.teacher_email.size() <= 180
+        && data.question_type in ['PG_BIASA', 'PG_KOMPLEKS', 'BENAR_SALAH', 'MENJODOHKAN']
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 15000
+        && data.image_url is string && data.image_url.size() <= 1000
+        && data.audio_url is string && data.audio_url.size() <= 1000
+        && data.audio_max_plays is number && data.audio_max_plays >= 1 && data.audio_max_plays <= 10
+        && data.options is map && data.options.size() <= 10
+        && data.weight is number && data.weight > 0 && data.weight <= 100
+        && data.order_index is number && data.order_index >= 0 && data.order_index <= 1000
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAnswerKey(data, pkgId, qId) {
+      return data.keys().hasAll([
+          'package_id', 'question_id', 'question_type', 'answer_key',
+          'weight', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'package_id', 'question_id', 'question_type', 'answer_key',
+          'weight', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.package_id) && data.package_id == pkgId
+        && isValidId(data.question_id) && data.question_id == qId
+        && data.question_type in ['PG_BIASA', 'PG_KOMPLEKS', 'BENAR_SALAH', 'MENJODOHKAN']
+        && data.answer_key is map && data.answer_key.size() <= 10
+        && data.weight is number && data.weight > 0 && data.weight <= 100
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExamSession(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'package_id', 'package_title', 'subject',
+          'package_teacher_email', 'student_id', 'nisn', 'student_name',
+          'class_name', 'major', 'room', 'question_order', 'option_order',
+          'answers', 'doubtful', 'audio_plays', 'violations', 'violation_logs',
+          'warning_message', 'warning_seq', 'status', 'remaining_seconds',
+          'started_at', 'last_sync_at', 'finished_at', 'score', 'max_score',
+          'correct_count', 'total_questions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'package_id', 'package_title', 'subject',
+          'package_teacher_email', 'student_id', 'nisn', 'student_name',
+          'class_name', 'major', 'room', 'question_order', 'option_order',
+          'answers', 'doubtful', 'audio_plays', 'violations', 'violation_logs',
+          'warning_message', 'warning_seq', 'status', 'remaining_seconds',
+          'started_at', 'last_sync_at', 'finished_at', 'score', 'max_score',
+          'correct_count', 'total_questions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerEmail is string && data.ownerEmail.size() <= 180
+        && isValidId(data.package_id)
+        && data.package_title is string && data.package_title.size() <= 200
+        && data.subject is string && data.subject.size() <= 120
+        && data.package_teacher_email is string && data.package_teacher_email.size() <= 180
+        && isValidId(data.student_id)
+        && data.nisn is string && data.nisn.size() >= 4 && data.nisn.size() <= 40
+        && data.student_name is string && data.student_name.size() >= 1 && data.student_name.size() <= 150
+        && data.class_name is string && data.class_name.size() <= 60
+        && data.major is string && data.major.size() <= 40
+        && data.room is string && data.room.size() <= 60
+        && data.question_order is list && data.question_order.size() <= 250
+        && (data.question_order.size() == 0 || data.question_order[0] is string)
+        && data.option_order is map && data.option_order.size() <= 250
+        && data.answers is map && data.answers.size() <= 250
+        && data.doubtful is map && data.doubtful.size() <= 250
+        && data.audio_plays is map && data.audio_plays.size() <= 250
+        && data.violations is number && data.violations >= 0 && data.violations <= 10
+        && data.violation_logs is list && data.violation_logs.size() <= 10
+        && (data.violation_logs.size() == 0 || data.violation_logs[0] is map)
+        && data.warning_message is string && data.warning_message.size() <= 500
+        && data.warning_seq is number && data.warning_seq >= 0 && data.warning_seq <= 1000
+        && data.status in ['IN_PROGRESS', 'COMPLETED', 'DISQUALIFIED', 'FORCE_FINISHED']
+        && data.remaining_seconds is number && data.remaining_seconds >= 0 && data.remaining_seconds <= 21600
+        && data.started_at is string && data.started_at.size() <= 50
+        && data.last_sync_at is string && data.last_sync_at.size() <= 50
+        && data.finished_at is string && data.finished_at.size() <= 50
+        && (data.score == null || (data.score is number && data.score >= 0 && data.score <= 100))
+        && (data.max_score == null || (data.max_score is number && data.max_score >= 0 && data.max_score <= 100))
+        && (data.correct_count == null || (data.correct_count is number && data.correct_count >= 0 && data.correct_count <= 500))
+        && data.total_questions is number && data.total_questions >= 0 && data.total_questions <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Connection test sentinel
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Singleton School Branding & Settings
+    match /settings/school {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidSchoolSettings(incoming());
+      allow delete: if false;
+    }
+
+    // Delegated Admins
+    match /admins/{uid} {
+      allow get: if isAdmin() || (isVerifiedUser() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming(), uid);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Registered Teacher Email Index (for strict rule-level role verification)
+    match /teacher_registry/{emailKey} {
+      allow get: if isAdmin() || (isVerifiedUser() && emailKey == teacherRegistryKey());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(emailKey) && isValidTeacherRegistry(incoming());
+      allow delete: if isAdmin() && isValidId(emailKey);
+    }
+
+    // Teachers (PII isolated to admin or matching verified teacher email)
+    match /teachers/{teacherId} {
+      allow get: if isAdmin() || (isVerifiedUser() && existing().email == request.auth.token.email);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.email == request.auth.token.email);
+      allow create: if isAdmin() && isValidId(teacherId) && isValidTeacher(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(teacherId) && isValidTeacher(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(teacherId);
+    }
+
+    // Students (direct NISN lookup only for verified users; full listing restricted to Admin)
+    match /students/{studentId} {
+      allow get: if isAdmin() || (isVerifiedUser() && isValidId(studentId));
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(studentId) && isValidStudent(incoming(), studentId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(studentId) && isValidStudent(incoming(), studentId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().nisn == existing().nisn;
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    // Exam Token Direct Lookup (no list for non-admin to keep tokens confidential)
+    match /exam_tokens/{tokenCode} {
+      allow get: if isAdmin() || (isVerifiedUser() && isValidId(tokenCode));
+      allow list: if isAdmin();
+      allow create: if isValidId(tokenCode)
+        && isValidExamToken(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || (
+          isRegisteredTeacher() &&
+          incoming().teacher_email == request.auth.token.email &&
+          exists(/databases/$(database)/documents/exam_packages/$(incoming().package_id)) &&
+          get(/databases/$(database)/documents/exam_packages/$(incoming().package_id)).data.teacher_email == request.auth.token.email
+        ));
+      allow update: if isValidId(tokenCode)
+        && isValidExamToken(incoming())
+        && (isAdmin() || (isRegisteredTeacher() && existing().teacher_email == request.auth.token.email));
+      allow delete: if isAdmin() || (isRegisteredTeacher() && existing().teacher_email == request.auth.token.email);
+    }
+
+    // Exam Packages + Questions + Private Answer Keys
+    match /exam_packages/{packageId} {
+      function isPackageTeacherExisting() {
+        return isRegisteredTeacher() && existing().teacher_email == request.auth.token.email;
+      }
+
+      allow get: if isAdmin() || isPackageTeacherExisting() || (isVerifiedUser() && existing().is_active == true);
+      allow list: if isAdmin() || (isRegisteredTeacher() && resource.data.teacher_email == request.auth.token.email);
+      allow create: if isValidId(packageId) && isValidExamPackage(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || (isRegisteredTeacher() && incoming().teacher_email == request.auth.token.email));
+      allow update: if isValidId(packageId) && isValidExamPackage(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || (
+          isPackageTeacherExisting() &&
+          incoming().teacher_email == existing().teacher_email &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subject', 'target_grade', 'target_major', 'token',
+            'duration_minutes', 'start_time', 'end_time', 'randomize_questions',
+            'randomize_options', 'is_active', 'question_count', 'updatedAt'
+          ])
+        ));
+      allow delete: if isValidId(packageId) && (isAdmin() || isPackageTeacherExisting());
+
+      // Student-safe questions subcollection (Master Gate: fetches parent exam_package)
+      match /questions/{questionId} {
+        function parentPkg() {
+          return get(/databases/$(database)/documents/exam_packages/$(packageId)).data;
+        }
+        function isParentPkgOwner() {
+          return isRegisteredTeacher()
+            && exists(/databases/$(database)/documents/exam_packages/$(packageId))
+            && parentPkg().teacher_email == request.auth.token.email;
+        }
+
+        allow get: if isValidId(questionId) && (
+          isAdmin() ||
+          isParentPkgOwner() ||
+          (isVerifiedUser() && exists(/databases/$(database)/documents/exam_packages/$(packageId)) && parentPkg().is_active == true)
+        );
+        allow list: if isAdmin() || isParentPkgOwner() || (
+          isVerifiedUser() &&
+          exists(/databases/$(database)/documents/exam_packages/$(packageId)) &&
+          parentPkg().is_active == true
+        );
+        allow create: if isValidId(questionId) && isValidQuestion(incoming(), packageId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isAdmin() || isParentPkgOwner());
+        allow update: if isValidId(questionId) && isValidQuestion(incoming(), packageId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && (isAdmin() || isParentPkgOwner());
+        allow delete: if isValidId(questionId) && (isAdmin() || isParentPkgOwner());
+      }
+
+      // Strictly private Answer Keys subcollection (NEVER readable by students!)
+      match /answer_keys/{questionId} {
+        function parentPkgForKey() {
+          return get(/databases/$(database)/documents/exam_packages/$(packageId)).data;
+        }
+        function isKeyOwner() {
+          return isRegisteredTeacher()
+            && exists(/databases/$(database)/documents/exam_packages/$(packageId))
+            && parentPkgForKey().teacher_email == request.auth.token.email;
+        }
+
+        allow get: if isValidId(questionId) && (isAdmin() || isKeyOwner());
+        allow list: if isAdmin() || isKeyOwner();
+        allow create: if isValidId(questionId) && isValidAnswerKey(incoming(), packageId, questionId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isAdmin() || isKeyOwner());
+        allow update: if isValidId(questionId) && isValidAnswerKey(incoming(), packageId, questionId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && (isAdmin() || isKeyOwner());
+        allow delete: if isValidId(questionId) && (isAdmin() || isKeyOwner());
+      }
+    }
+
+    // Exam Sessions (Tiered Identity Logic, Terminal State Locking, Action-Based Updates)
+    match /exam_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (
+        isAdmin() ||
+        (isVerifiedUser() && (
+          existing().ownerUid == request.auth.uid ||
+          (isRegisteredTeacher() && existing().package_teacher_email == request.auth.token.email)
+        ))
+      );
+      allow list: if isAdmin() || (
+        isVerifiedUser() && (
+          resource.data.ownerUid == request.auth.uid ||
+          (isRegisteredTeacher() && resource.data.package_teacher_email == request.auth.token.email)
+        )
+      );
+      allow create: if isValidId(sessionId)
+        && isVerifiedUser()
+        && isValidExamSession(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'IN_PROGRESS'
+        && incoming().violations == 0
+        && incoming().warning_seq == 0
+        && incoming().score == null
+        && incoming().max_score == null
+        && incoming().correct_count == null
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/exam_packages/$(incoming().package_id))
+        && exists(/databases/$(database)/documents/students/$(incoming().student_id));
+
+      allow update: if isValidId(sessionId)
+        && isValidExamSession(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().package_id == existing().package_id
+        && incoming().student_id == existing().student_id
+        && incoming().nisn == existing().nisn
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Admin override / proctor warning / force finish / grading
+          isAdmin() ||
+          // Tier 1b: Owning teacher grading their own package's session
+          (isRegisteredTeacher()
+            && existing().package_teacher_email == request.auth.token.email
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'score', 'max_score', 'correct_count', 'total_questions', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2: Student progress sync / violation / submit (locked once terminal!)
+          (isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && existing().status == 'IN_PROGRESS'
+            && incoming().status in ['IN_PROGRESS', 'COMPLETED', 'DISQUALIFIED']
+            && incoming().violations >= existing().violations
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'answers', 'doubtful', 'audio_plays', 'violations', 'violation_logs',
+              'status', 'remaining_seconds', 'last_sync_at', 'finished_at', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(sessionId) && (
+        isAdmin() ||
+        (isRegisteredTeacher() && existing().package_teacher_email == request.auth.token.email)
+      );
+    }
+  }
+}

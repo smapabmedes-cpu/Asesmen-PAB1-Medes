@@ -15,6 +15,13 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  recordStudentViolation,
+  registerStudentAudioPlay,
+  submitStudentExam,
+  subscribeStudentSession,
+  syncStudentExamProgress,
+} from '../services/firestoreCbt';
 import type {
   ActiveStudentExamPayload,
   ExamSessionStatus,
@@ -83,6 +90,7 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
   const doubtfulRef = useRef(doubtful);
   const audioPlaysRef = useRef(audioPlays);
   const remainingRef = useRef(remainingSeconds);
+  const violationsRef = useRef(violations);
   const statusRef = useRef(status);
   const lastViolationTsRef = useRef<number>(0);
 
@@ -90,6 +98,7 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
   doubtfulRef.current = doubtful;
   audioPlaysRef.current = audioPlays;
   remainingRef.current = remainingSeconds;
+  violationsRef.current = violations;
   statusRef.current = status;
 
   const localKey = `cbt_session_${initialExam.session_id}`;
@@ -113,45 +122,23 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
     }
   }, [answers, doubtful, audioPlays, remainingSeconds, status, localKey]);
 
-  // Sync to server helper
+  // Sync to Cloud Firestore helper
   const syncToServer = useCallback(async () => {
     if (statusRef.current !== 'IN_PROGRESS') return;
     try {
-      const res = await fetch('/api/exam/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`,
-        },
-        body: JSON.stringify({
-          answers: answersRef.current,
-          doubtful: doubtfulRef.current,
-          audio_plays: audioPlaysRef.current,
-          remaining_seconds: remainingRef.current,
-        }),
+      await syncStudentExamProgress(initialExam.session_id, {
+        answers: answersRef.current,
+        doubtful: doubtfulRef.current,
+        audio_plays: audioPlaysRef.current,
+        remaining_seconds: remainingRef.current,
       });
-      if (!res.ok) return;
-      const data = await res.json();
       setLastSyncLabel(
         `Sinkron ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
       );
-      if (data.status && data.status !== 'IN_PROGRESS') {
-        setStatus(data.status);
-        setFinalResult({
-          score: data.score ?? null,
-          correct_count: data.correct_count ?? null,
-          total_questions: data.total_questions ?? null,
-        });
-      }
-      if (typeof data.warning_seq === 'number' && data.warning_seq > lastWarningSeqRef.current && data.warning_message) {
-        lastWarningSeqRef.current = data.warning_seq;
-        playProctorAlarmSound(true);
-        setProctorAlert({ open: true, message: data.warning_message });
-      }
     } catch {
       // Offline - answers remain safe in localStorage
     }
-  }, [sessionToken]);
+  }, [initialExam.session_id]);
 
   // Periodic 20-second sync
   useEffect(() => {
@@ -177,72 +164,49 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
     };
   }, [syncToServer]);
 
-  // Real-time SSE listener for admin proctor warnings & force finish
+  // Real-time Firestore listener for admin proctor warnings, force finish & live grading
   useEffect(() => {
-    if (status !== 'IN_PROGRESS') return;
-    const es = new EventSource(`/api/exam/events?token=${encodeURIComponent(sessionToken)}`);
-
-    es.addEventListener('warning', (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as { message: string; warning_seq: number };
-        if (data.warning_seq > lastWarningSeqRef.current) {
-          lastWarningSeqRef.current = data.warning_seq;
+    if (status !== 'IN_PROGRESS' && !(initialExam.school.show_score_to_student && finalResult.score === null)) {
+      return;
+    }
+    const unsub = subscribeStudentSession(initialExam.session_id, (data) => {
+      if (data.status && data.status !== 'IN_PROGRESS') {
+        if (statusRef.current === 'IN_PROGRESS') {
+          playProctorAlarmSound(true);
+          localStorage.removeItem(localKey);
         }
-        playProctorAlarmSound(true);
-        setProctorAlert({ open: true, message: data.message });
-      } catch {
-        // Ignore parse error
-      }
-    });
-
-    es.addEventListener('force_finish', (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as {
-          status: ExamSessionStatus;
-          score: number;
-          correct_count: number;
-          total_questions: number;
-        };
-        playProctorAlarmSound(true);
-        setStatus(data.status || 'FORCE_FINISHED');
+        setStatus(data.status);
         setFinalResult({
           score: data.score ?? null,
           correct_count: data.correct_count ?? null,
           total_questions: data.total_questions ?? null,
         });
-        localStorage.removeItem(localKey);
-      } catch {
-        setStatus('FORCE_FINISHED');
+      }
+      if (
+        typeof data.warning_seq === 'number' &&
+        data.warning_seq > lastWarningSeqRef.current &&
+        data.warning_message
+      ) {
+        lastWarningSeqRef.current = data.warning_seq;
+        playProctorAlarmSound(true);
+        setProctorAlert({ open: true, message: data.warning_message });
       }
     });
 
-    return () => es.close();
-  }, [sessionToken, status, localKey]);
+    return () => unsub();
+  }, [initialExam.session_id, initialExam.school.show_score_to_student, finalResult.score, status, localKey]);
 
   // Submit final exam handler
   const handleFinalizeSubmit = useCallback(async () => {
     if (statusRef.current !== 'IN_PROGRESS' || submitting) return;
     setSubmitting(true);
     try {
-      const res = await fetch('/api/exam/submit', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`,
-        },
-        body: JSON.stringify({
-          answers: answersRef.current,
-          doubtful: doubtfulRef.current,
-          audio_plays: audioPlaysRef.current,
-        }),
+      await submitStudentExam(initialExam.session_id, {
+        answers: answersRef.current,
+        doubtful: doubtfulRef.current,
+        audio_plays: audioPlaysRef.current,
       });
-      const data = await res.json();
-      setStatus(data.status || 'COMPLETED');
-      setFinalResult({
-        score: data.score ?? null,
-        correct_count: data.correct_count ?? null,
-        total_questions: data.total_questions ?? null,
-      });
+      setStatus('COMPLETED');
       localStorage.removeItem(localKey);
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
@@ -253,7 +217,7 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
       setSubmitting(false);
       setSubmitStep(0);
     }
-  }, [sessionToken, submitting, localKey]);
+  }, [initialExam.session_id, submitting, localKey]);
 
   // Countdown Timer (1-second tick + auto-submit at 0)
   useEffect(() => {
@@ -281,28 +245,17 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
 
       playProctorAlarmSound(false);
       try {
-        const res = await fetch('/api/exam/violation', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionToken}`,
-          },
-          body: JSON.stringify({
-            reason,
-            answers: answersRef.current,
-          }),
-        });
-        const data = await res.json();
-        const nextCount = Number(data.violations || 0);
+        const res = await recordStudentViolation(
+          initialExam.session_id,
+          violationsRef.current,
+          reason,
+          answersRef.current
+        );
+        const nextCount = Number(res.violations || 0);
         setViolations(nextCount);
-        if (data.status === 'DISQUALIFIED' || nextCount >= 3) {
+        if (res.status === 'DISQUALIFIED' || nextCount >= 3) {
           playProctorAlarmSound(true);
           setStatus('DISQUALIFIED');
-          setFinalResult({
-            score: data.score ?? null,
-            correct_count: data.correct_count ?? null,
-            total_questions: data.total_questions ?? null,
-          });
           localStorage.removeItem(localKey);
           setViolationModal({ open: false, reason, count: nextCount });
         } else {
@@ -316,7 +269,7 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
         });
       }
     },
-    [sessionToken, localKey]
+    [initialExam.session_id, localKey]
   );
 
   // Anti-cheat listeners (visibilitychange, blur, fullscreenchange, right-click, copy/paste, DevTools keys)
@@ -423,17 +376,15 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
 
   const handleRegisterAudioPlay = async (questionId: string): Promise<boolean> => {
     try {
-      const res = await fetch('/api/exam/audio-play', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`,
-        },
-        body: JSON.stringify({ question_id: questionId }),
-      });
-      if (!res.ok) return false;
-      const data = await res.json();
-      setAudioPlays((prev) => ({ ...prev, [questionId]: data.count }));
+      const targetQ = questions.find((q) => q.id === questionId);
+      const count = await registerStudentAudioPlay(
+        initialExam.session_id,
+        audioPlaysRef.current,
+        questionId,
+        targetQ?.audio_max_plays || 2
+      );
+      if (count === null) return false;
+      setAudioPlays((prev) => ({ ...prev, [questionId]: count }));
       return true;
     } catch {
       return false;
@@ -508,6 +459,11 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
                   </dd>
                 </div>
               </>
+            )}
+            {initialExam.school.show_score_to_student && finalResult.score === null && (
+              <div className="col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-[#1E3A8A]">
+                Jawaban Anda sudah terkunci di Cloud Firestore. Nilai akhir akan tampil otomatis setelah diproses oleh Proktor atau Guru Mapel.
+              </div>
             )}
           </dl>
 

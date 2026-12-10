@@ -13,6 +13,18 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import {
+  bulkCreateQuestions,
+  bulkUpdateQuestionWeights,
+  createExamPackage,
+  createQuestion,
+  deleteExamPackage,
+  deleteQuestion,
+  listExamPackages,
+  listQuestionsWithKeys,
+  updateExamPackage,
+  updateQuestion,
+} from '../services/firestoreCbt';
 import type {
   AuthSession,
   ExamPackage,
@@ -23,6 +35,10 @@ import type {
   QuestionType,
   Teacher,
 } from '../types/cbt';
+import {
+  downloadQuestionTemplateExcel,
+  parseQuestionsFromFile,
+} from '../utils/clientImporter';
 import { formatWibDateTime } from '../utils/formatters';
 import { MathRichText } from './MathRichText';
 
@@ -104,18 +120,15 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
   const fetchPackages = useCallback(async () => {
     setLoadingPkgs(true);
     try {
-      const res = await fetch('/api/packages', {
-        headers: { Authorization: `Bearer ${auth.token}` },
-      });
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        setPackages(data);
-        setSelectedPkgId((prev) => (prev && data.some((p) => p.id === prev) ? prev : data[0]?.id || ''));
-      }
+      const data = await listExamPackages(auth);
+      setPackages(data);
+      setSelectedPkgId((prev) => (prev && data.some((p) => p.id === prev) ? prev : data[0]?.id || ''));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat paket ujian dari Firestore.');
     } finally {
       setLoadingPkgs(false);
     }
-  }, [auth.token]);
+  }, [auth]);
 
   const fetchQuestions = useCallback(async () => {
     if (!selectedPkgId) {
@@ -124,15 +137,14 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
     }
     setLoadingQs(true);
     try {
-      const res = await fetch(`/api/packages/${selectedPkgId}/questions`, {
-        headers: { Authorization: `Bearer ${auth.token}` },
-      });
-      const data = await res.json();
-      if (Array.isArray(data)) setQuestions(data);
+      const data = await listQuestionsWithKeys(selectedPkgId);
+      setQuestions(data);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat daftar soal dari Firestore.');
     } finally {
       setLoadingQs(false);
     }
-  }, [auth.token, selectedPkgId]);
+  }, [selectedPkgId]);
 
   useEffect(() => {
     fetchPackages();
@@ -196,35 +208,63 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
   const handleSavePkg = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const url = editingPkg ? `/api/packages/${editingPkg.id}` : '/api/packages';
-    const method = editingPkg ? 'PUT' : 'POST';
-    const res = await fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify(pkgForm),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Gagal menyimpan paket ujian.');
-      return;
+    try {
+      if (editingPkg) {
+        await updateExamPackage(auth, editingPkg, {
+          title: pkgForm.title,
+          subject: pkgForm.subject,
+          target_grade: pkgForm.target_grade,
+          target_major: pkgForm.target_major,
+          token: pkgForm.token,
+          duration_minutes: pkgForm.duration_minutes,
+          start_time: pkgForm.start_time,
+          end_time: pkgForm.end_time,
+          randomize_questions: pkgForm.randomize_questions,
+          randomize_options: pkgForm.randomize_options,
+          is_active: pkgForm.is_active,
+        });
+      } else {
+        const selectedTeacher = teachers.find((t) => t.id === pkgForm.teacher_id);
+        const created = await createExamPackage(
+          auth,
+          {
+            title: pkgForm.title,
+            subject: pkgForm.subject,
+            target_grade: pkgForm.target_grade,
+            target_major: pkgForm.target_major,
+            token: pkgForm.token,
+            duration_minutes: pkgForm.duration_minutes,
+            start_time: pkgForm.start_time,
+            end_time: pkgForm.end_time,
+            randomize_questions: pkgForm.randomize_questions,
+            randomize_options: pkgForm.randomize_options,
+            teacher_id: pkgForm.teacher_id,
+            teacher_email: selectedTeacher?.email || (auth.role === 'TEACHER' ? auth.email : ''),
+            teacher_name:
+              selectedTeacher?.name_with_title || (auth.role === 'TEACHER' ? auth.teacherName : ''),
+            is_active: pkgForm.is_active,
+          },
+          packages.length
+        );
+        setSelectedPkgId(created.id);
+      }
+      setPkgModalOpen(false);
+      setStatusMessage('Paket ujian berhasil disimpan ke Cloud Firestore.');
+      await fetchPackages();
+      onPackagesChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan paket ujian.');
     }
-    setPkgModalOpen(false);
-    setStatusMessage('Paket ujian berhasil disimpan.');
-    await fetchPackages();
-    onPackagesChanged?.();
-    if (data.id) setSelectedPkgId(data.id);
   };
 
-  const handleDeletePkg = async (id: string) => {
-    await fetch(`/api/packages/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    await fetchPackages();
-    onPackagesChanged?.();
+  const handleDeletePkg = async (pkg: ExamPackage) => {
+    try {
+      await deleteExamPackage(pkg);
+      await fetchPackages();
+      onPackagesChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus paket ujian.');
+    }
   };
 
   const openCreateQuestion = () => {
@@ -301,24 +341,6 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
     setQModalOpen(true);
   };
 
-  const handleUploadMedia = async (file: File, kind: 'image' | 'audio') => {
-    setErrorMsg(null);
-    const fd = new FormData();
-    fd.append('file', file);
-    const res = await fetch('/api/media/upload', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${auth.token}` },
-      body: fd,
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Gagal mengunggah berkas.');
-      return;
-    }
-    if (kind === 'image') setQImageUrl(data.url);
-    else setQAudioUrl(data.url);
-  };
-
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPkgId) return;
@@ -372,61 +394,60 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
       answer_key = { correct: correctMap };
     }
 
-    const url = editingQ
-      ? `/api/questions/${editingQ.id}`
-      : `/api/packages/${selectedPkgId}/questions`;
-    const method = editingQ ? 'PUT' : 'POST';
+    const targetPkg = packages.find((p) => p.id === selectedPkgId);
+    if (!targetPkg) return;
 
-    const res = await fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({
-        question_type: qType,
-        prompt: qPrompt,
-        image_url: qImageUrl || null,
-        audio_url: qAudioUrl || null,
-        audio_max_plays: qAudioMaxPlays,
-        options,
-        answer_key,
-        weight: qWeight,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Gagal menyimpan soal.');
-      return;
+    try {
+      if (editingQ) {
+        await updateQuestion(selectedPkgId, editingQ.id, {
+          question_type: qType,
+          prompt: qPrompt,
+          image_url: qImageUrl || null,
+          audio_url: qAudioUrl || null,
+          audio_max_plays: qAudioMaxPlays,
+          options,
+          answer_key,
+          weight: qWeight,
+        });
+      } else {
+        await createQuestion(auth, targetPkg, {
+          question_type: qType,
+          prompt: qPrompt,
+          image_url: qImageUrl || null,
+          audio_url: qAudioUrl || null,
+          audio_max_plays: qAudioMaxPlays,
+          options,
+          answer_key,
+          weight: qWeight,
+          order_index: questions.length + 1,
+        });
+      }
+
+      setQModalOpen(false);
+      setStatusMessage('Butir soal berhasil disimpan ke Cloud Firestore.');
+      await fetchQuestions();
+      await fetchPackages();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan butir soal.');
     }
-
-    setQModalOpen(false);
-    setStatusMessage('Butir soal berhasil disimpan.');
-    await fetchQuestions();
-    await fetchPackages();
   };
 
   const handleDeleteQuestion = async (id: string) => {
-    await fetch(`/api/questions/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
+    if (!selectedPkgId) return;
+    await deleteQuestion(selectedPkgId, id);
     await fetchQuestions();
     await fetchPackages();
   };
 
   const handleApplyMassWeight = async () => {
-    if (!selectedPkgId) return;
+    if (!selectedPkgId || questions.length === 0) return;
     const w = parseFloat(massWeight);
     if (!Number.isFinite(w) || w <= 0) return;
-    await fetch(`/api/packages/${selectedPkgId}/questions/bulk-weight`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      body: JSON.stringify({ weight: w }),
-    });
+    await bulkUpdateQuestionWeights(
+      selectedPkgId,
+      questions.map((q) => q.id),
+      w
+    );
     setStatusMessage(`Bobot seluruh soal pada paket ini diperbarui menjadi ${w}.`);
     await fetchQuestions();
   };
@@ -434,62 +455,41 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
   const handleUploadImportFile = async (file: File) => {
     setImportBusy(true);
     setErrorMsg(null);
-    const fd = new FormData();
-    fd.append('file', file);
     try {
-      const res = await fetch('/api/questions/parse-import', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${auth.token}` },
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal membaca berkas.');
-        return;
+      const drafts = await parseQuestionsFromFile(file);
+      setImportDrafts(drafts);
+      if (drafts.length === 0) {
+        setErrorMsg('Tidak ada soal yang terbaca. Periksa format kolom atau penomoran soal.');
       }
-      setImportDrafts(data.drafts || []);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca berkas.');
     } finally {
       setImportBusy(false);
     }
   };
 
   const handleCommitImport = async () => {
-    if (!selectedPkgId) return;
+    const targetPkg = packages.find((p) => p.id === selectedPkgId);
+    if (!targetPkg) return;
     const validItems = importDrafts.filter((d) => d.valid);
     if (validItems.length === 0) return;
     setImportBusy(true);
+    setErrorMsg(null);
     try {
-      const res = await fetch(`/api/packages/${selectedPkgId}/questions/bulk-create`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${auth.token}`,
-        },
-        body: JSON.stringify({ questions: validItems }),
-      });
-      if (res.ok) {
-        setImportDrafts([]);
-        setStatusMessage(`${validItems.length} soal berhasil diimpor ke bank soal.`);
-        await fetchQuestions();
-        await fetchPackages();
-      }
+      const added = await bulkCreateQuestions(auth, targetPkg, validItems, questions.length);
+      setImportDrafts([]);
+      setStatusMessage(`${added} soal berhasil diimpor ke bank soal Cloud Firestore.`);
+      await fetchQuestions();
+      await fetchPackages();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan hasil impor soal.');
     } finally {
       setImportBusy(false);
     }
   };
 
   const handleDownloadTemplate = async () => {
-    const res = await fetch('/api/questions/import-template', {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'Template_Import_Soal_CBT_ANBK.xlsx';
-    a.click();
-    URL.revokeObjectURL(url);
+    await downloadQuestionTemplateExcel();
   };
 
   const activePkg = packages.find((p) => p.id === selectedPkgId);
@@ -586,7 +586,7 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeletePkg(pkg.id)}
+                            onClick={() => handleDeletePkg(pkg)}
                             className="rounded border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
                           >
                             Hapus
@@ -1114,7 +1114,7 @@ Kunci: A   Bobot: 2`}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-700">Gambar Pendukung</span>
+                    <span className="text-xs font-semibold text-slate-700">URL Gambar Pendukung (HTTPS)</span>
                     {!canUploadImage && (
                       <span className="text-[11px] font-medium text-amber-700">
                         Dibatasi Admin Sekolah
@@ -1122,27 +1122,21 @@ Kunci: A   Bobot: 2`}
                     )}
                   </div>
                   {canUploadImage ? (
-                    <div className="mt-2 flex items-center gap-2">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100">
-                        <Upload className="h-3.5 w-3.5" />
-                        Unggah Gambar
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadMedia(f, 'image');
-                          }}
-                        />
-                      </label>
+                    <div className="mt-2 space-y-1.5">
+                      <input
+                        type="url"
+                        value={qImageUrl}
+                        onChange={(e) => setQImageUrl(e.target.value)}
+                        placeholder="https://... (tautan gambar publik)"
+                        className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                      />
                       {qImageUrl && (
                         <button
                           type="button"
                           onClick={() => setQImageUrl('')}
                           className="text-xs text-red-600 hover:underline"
                         >
-                          Hapus
+                          Hapus Gambar
                         </button>
                       )}
                     </div>
@@ -1151,47 +1145,41 @@ Kunci: A   Bobot: 2`}
                       Hubungi Admin Sekolah untuk mengaktifkan izin sisip gambar pada akun Anda.
                     </p>
                   )}
-                  {qImageUrl && <div className="mt-1.5 text-[11px] font-mono text-emerald-700 truncate">{qImageUrl}</div>}
                 </div>
 
                 <div>
-                  <span className="text-xs font-semibold text-slate-700">Audio Listening</span>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100">
-                      <Upload className="h-3.5 w-3.5" />
-                      Unggah Audio
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUploadMedia(f, 'audio');
-                        }}
-                      />
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-xs text-slate-600">
-                      Maks putar:
-                      <input
-                        type="number"
-                        min="1"
-                        max="10"
-                        value={qAudioMaxPlays}
-                        onChange={(e) => setQAudioMaxPlays(Number(e.target.value) || 2)}
-                        className="w-12 rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs"
-                      />
-                    </label>
-                    {qAudioUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setQAudioUrl('')}
-                        className="text-xs text-red-600 hover:underline"
-                      >
-                        Hapus
-                      </button>
-                    )}
+                  <span className="text-xs font-semibold text-slate-700">URL Audio Listening (MP3 HTTPS)</span>
+                  <div className="mt-2 space-y-2">
+                    <input
+                      type="url"
+                      value={qAudioUrl}
+                      onChange={(e) => setQAudioUrl(e.target.value)}
+                      placeholder="https://... (tautan file MP3/audio publik)"
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1 text-xs text-slate-600">
+                        Maks putar:
+                        <input
+                          type="number"
+                          min="1"
+                          max="10"
+                          value={qAudioMaxPlays}
+                          onChange={(e) => setQAudioMaxPlays(Number(e.target.value) || 2)}
+                          className="w-12 rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs"
+                        />
+                      </label>
+                      {qAudioUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setQAudioUrl('')}
+                          className="text-xs text-red-600 hover:underline"
+                        >
+                          Hapus Audio
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {qAudioUrl && <div className="mt-1.5 text-[11px] font-mono text-emerald-700 truncate">{qAudioUrl}</div>}
                 </div>
               </div>
 

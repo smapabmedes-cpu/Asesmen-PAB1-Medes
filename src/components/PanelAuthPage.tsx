@@ -1,126 +1,156 @@
-import { AlertCircle, ArrowLeft, KeyRound, Lock, ShieldCheck, UserCheck } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  KeyRound,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  UserCheck,
+} from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import type { AuthSession, SchoolSettings } from '../types/cbt';
-import { isSafeDisplayUrl, readJsonSafe } from '../utils/formatters';
+import { PRIMARY_ADMIN_EMAIL } from '../firebase';
+import {
+  buildAdminAuthSession,
+  buildTeacherAuthSession,
+  checkIsAdminUser,
+  resolveTeacherForUser,
+} from '../services/firestoreCbt';
+import type { AuthSession, SchoolSettings, Teacher } from '../types/cbt';
+import { isSafeDisplayUrl } from '../utils/formatters';
 
 interface PanelAuthPageProps {
   school: SchoolSettings;
-  apiError?: string | null;
-  onRefreshSchool: () => Promise<void>;
+  firebaseUser: User | null;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
   onAuthenticated: (session: AuthSession) => void;
   onBackToStudentLogin: () => void;
 }
 
-interface PublicTeacherOption {
-  id: string;
-  name_with_title: string;
-  subject: string;
-}
-
 export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
   school,
-  apiError,
-  onRefreshSchool,
+  firebaseUser,
+  onGoogleSignIn,
+  onGoogleSignOut,
   onAuthenticated,
   onBackToStudentLogin,
 }) => {
   const [mode, setMode] = useState<'ADMIN' | 'TEACHER'>('ADMIN');
   const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [teachers, setTeachers] = useState<PublicTeacherOption[]>([]);
-  const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [checkingRole, setCheckingRole] = useState(false);
+  const [isAdminEligible, setIsAdminEligible] = useState(false);
+  const [matchedTeacher, setMatchedTeacher] = useState<Teacher | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/auth/teachers-public')
-      .then((r) => readJsonSafe<PublicTeacherOption[]>(r))
-      .then((list) => {
-        if (Array.isArray(list)) {
-          setTeachers(list);
-          if (list.length > 0) setSelectedTeacherId(list[0].id);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleClaimAdminPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (pin.trim().length < 4) {
-      setError('PIN Admin minimal 4 karakter.');
-      return;
-    }
-    if (pin !== confirmPin) {
-      setError('Konfirmasi PIN tidak cocok.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch('/api/auth/claim-admin-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: pin.trim() }),
-      });
-      const data = await readJsonSafe<{ token?: string; error?: string }>(res);
-      if (!res.ok || !data.token) {
-        setError(data.error || `Gagal menetapkan PIN Admin (HTTP ${res.status}).`);
+    let active = true;
+    async function verifyUser() {
+      if (!firebaseUser || !firebaseUser.emailVerified) {
+        setIsAdminEligible(false);
+        setMatchedTeacher(null);
         return;
       }
-      await onRefreshSchool();
-      onAuthenticated({ token: data.token, role: 'ADMIN' });
+      setCheckingRole(true);
+      setError(null);
+      try {
+        const [adminOk, teacherObj] = await Promise.all([
+          checkIsAdminUser(firebaseUser),
+          resolveTeacherForUser(firebaseUser).catch(() => null),
+        ]);
+        if (!active) return;
+        setIsAdminEligible(adminOk);
+        setMatchedTeacher(teacherObj);
+      } finally {
+        if (active) setCheckingRole(false);
+      }
+    }
+    verifyUser();
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser]);
+
+  const handleGoogleLogin = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await onGoogleSignIn();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Gagal terhubung ke server.'
+        err instanceof Error
+          ? `Login Google gagal: ${err.message}`
+          : 'Popup login Google dibatalkan atau diblokir browser.'
       );
     } finally {
       setLoading(false);
     }
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleSwitchAccount = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await onGoogleSignOut();
+      await onGoogleSignIn();
+    } catch {
+      // User canceled
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEnterAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!pin.trim()) {
-      setError('Masukkan PIN Keamanan Anda.');
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      await handleGoogleLogin();
       return;
     }
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode,
-          pin: pin.trim(),
-          teacherId: mode === 'TEACHER' ? selectedTeacherId || undefined : undefined,
-        }),
-      });
-      const data = await readJsonSafe<{
-        token?: string;
-        role?: 'ADMIN' | 'TEACHER';
-        teacherId?: string;
-        teacherName?: string;
-        subject?: string;
-        allowImageUpload?: boolean;
-        error?: string;
-      }>(res);
-      if (!res.ok || !data.token || !data.role) {
-        setError(data.error || `Autentikasi ditolak (HTTP ${res.status}).`);
+      const ok = await checkIsAdminUser(firebaseUser);
+      if (!ok) {
+        setError(
+          `Email ${firebaseUser.email} belum memiliki hak akses Admin Sekolah. Masuk dengan akun Admin utama (${PRIMARY_ADMIN_EMAIL}).`
+        );
         return;
       }
-      onAuthenticated({
-        token: data.token,
-        role: data.role,
-        teacherId: data.teacherId,
-        teacherName: data.teacherName,
-        subject: data.subject,
-        allowImageUpload: data.allowImageUpload,
-      });
+      const session = await buildAdminAuthSession(firebaseUser);
+      onAuthenticated(session);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Gagal terhubung ke server.'
-      );
+      setError(err instanceof Error ? err.message : 'Gagal memverifikasi akses Admin di Firestore.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEnterTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      await handleGoogleLogin();
+      return;
+    }
+    setLoading(true);
+    try {
+      const teacher = matchedTeacher || (await resolveTeacherForUser(firebaseUser));
+      if (!teacher) {
+        setError(
+          `Email Google ${firebaseUser.email} belum didaftarkan di menu "Data Guru". Minta Admin Sekolah menambahkan email Anda terlebih dahulu.`
+        );
+        return;
+      }
+      if (teacher.pin_code && teacher.pin_code.trim().length > 0 && pin.trim() !== teacher.pin_code.trim()) {
+        setError('PIN Individual Guru tidak sesuai dengan data pada sistem.');
+        return;
+      }
+      const session = await buildTeacherAuthSession(firebaseUser, teacher);
+      onAuthenticated(session);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke Panel Guru.');
     } finally {
       setLoading(false);
     }
@@ -129,8 +159,6 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
   const logoSrc = isSafeDisplayUrl(school.logo_url)
     ? school.logo_url
     : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
-
-  const needsAdminClaim = mode === 'ADMIN' && !school.admin_pin_configured;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
@@ -169,19 +197,12 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
           <div className="flex items-center gap-2.5 text-[#1D4ED8]">
             <Lock className="h-5 w-5" />
             <h1 className="font-display text-xl font-bold text-slate-900">
-              Autentikasi Panel PIN
+              Autentikasi Panel Admin &amp; Guru
             </h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Pemisahan hak akses ketat antara Administrator Sekolah dan Guru Mata Pelajaran.
+            Terhubung langsung dengan Cloud Firestore &amp; Autentikasi Google Firebase.
           </p>
-
-          {apiError && (
-            <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-              <span>{apiError}</span>
-            </div>
-          )}
 
           <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
             <button
@@ -189,7 +210,6 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
               onClick={() => {
                 setMode('ADMIN');
                 setPin('');
-                setConfirmPin('');
                 setError(null);
               }}
               className={`inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors ${
@@ -206,7 +226,6 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
               onClick={() => {
                 setMode('TEACHER');
                 setPin('');
-                setConfirmPin('');
                 setError(null);
               }}
               className={`inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors ${
@@ -220,36 +239,19 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
             </button>
           </div>
 
-          {needsAdminClaim ? (
-            <form onSubmit={handleClaimAdminPin} className="mt-6 space-y-4">
-              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-950">
-                <strong>Pengaturan Awal Admin:</strong> Belum ada PIN Admin yang tersimpan di server. Tetapkan PIN Admin Anda sekarang untuk mengamankan panel kontrol.
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700">
-                  Buat PIN Admin Baru (Min. 4 karakter)
-                </label>
-                <input
-                  type="password"
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                  placeholder="Masukkan PIN Admin baru"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-[#1D4ED8] focus:outline-none"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700">
-                  Ulangi PIN Admin
-                </label>
-                <input
-                  type="password"
-                  value={confirmPin}
-                  onChange={(e) => setConfirmPin(e.target.value)}
-                  placeholder="Konfirmasi PIN Admin"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-[#1D4ED8] focus:outline-none"
-                  required
-                />
+          {!firebaseUser ? (
+            <div className="mt-6 space-y-4">
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs leading-relaxed text-blue-950">
+                {mode === 'ADMIN' ? (
+                  <>
+                    <strong>Akses Admin Sekolah:</strong> Masuk menggunakan akun Google Admin utama (
+                    <span className="font-mono">{PRIMARY_ADMIN_EMAIL}</span>).
+                  </>
+                ) : (
+                  <>
+                    <strong>Akses Guru Mapel:</strong> Masuk menggunakan akun Google yang telah didaftarkan Admin pada menu <em>Data Guru</em>.
+                  </>
+                )}
               </div>
 
               {error && (
@@ -260,55 +262,31 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
               )}
 
               <button
-                type="submit"
+                type="button"
                 disabled={loading}
+                onClick={handleGoogleLogin}
                 className="w-full rounded-lg bg-[#1D4ED8] py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-60"
               >
-                {loading ? 'Menyimpan PIN...' : 'Tetapkan PIN & Masuk Admin'}
+                {loading ? 'Membuka Google Sign-In...' : 'Masuk dengan Akun Google'}
               </button>
-            </form>
-          ) : (
-            <form onSubmit={handleLogin} className="mt-6 space-y-4">
-              {mode === 'TEACHER' && (
-                <div>
-                  <label className="block text-sm font-medium text-slate-700">
-                    Pilih Nama Guru
-                  </label>
-                  {teachers.length > 0 ? (
-                    <select
-                      value={selectedTeacherId}
-                      onChange={(e) => setSelectedTeacherId(e.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
-                    >
-                      {teachers.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name_with_title} — {t.subject}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                      Belum ada akun guru terdaftar. Silakan masuk sebagai Admin Sekolah untuk menambahkan data Guru dan PIN individualnya.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700">
-                  {mode === 'ADMIN' ? 'PIN Keamanan Admin Sekolah' : 'PIN Individual Guru'}
-                </label>
-                <div className="relative mt-1.5">
-                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="password"
-                    value={pin}
-                    onChange={(e) => setPin(e.target.value)}
-                    placeholder="Masukkan PIN"
-                    className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 font-mono text-sm focus:border-[#1D4ED8] focus:outline-none"
-                    required
-                  />
-                </div>
+            </div>
+          ) : mode === 'ADMIN' ? (
+            <form onSubmit={handleEnterAdmin} className="mt-6 space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+                <div className="text-slate-500">Akun Google Aktif:</div>
+                <div className="font-mono font-semibold text-slate-900 truncate">{firebaseUser.email}</div>
+                {checkingRole ? (
+                  <div className="text-slate-500">Memeriksa izin Admin Firestore...</div>
+                ) : isAdminEligible ? (
+                  <div className="flex items-center gap-1.5 font-semibold text-emerald-700 pt-1">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    Terverifikasi sebagai Administrator Sekolah
+                  </div>
+                ) : (
+                  <div className="text-amber-700 font-medium pt-1">
+                    Email ini belum terdaftar sebagai Admin ({PRIMARY_ADMIN_EMAIL}).
+                  </div>
+                )}
               </div>
 
               {error && (
@@ -318,13 +296,87 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={loading || (mode === 'TEACHER' && teachers.length === 0)}
-                className="w-full rounded-lg bg-[#1D4ED8] py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-50"
-              >
-                {loading ? 'Memeriksa PIN...' : mode === 'ADMIN' ? 'Masuk Panel Admin' : 'Masuk Panel Guru'}
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="submit"
+                  disabled={loading || checkingRole || !isAdminEligible}
+                  className="w-full rounded-lg bg-[#1D4ED8] py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-50"
+                >
+                  {loading ? 'Memverifikasi...' : 'Masuk Panel Admin'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleSwitchAccount}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Ganti Akun Google
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleEnterTeacher} className="mt-6 space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+                <div className="text-slate-500">Akun Google Aktif:</div>
+                <div className="font-mono font-semibold text-slate-900 truncate">{firebaseUser.email}</div>
+                {checkingRole ? (
+                  <div className="text-slate-500">Mencocokkan data guru...</div>
+                ) : matchedTeacher ? (
+                  <div className="pt-1 text-emerald-700 font-semibold">
+                    ✓ {matchedTeacher.name_with_title} — {matchedTeacher.subject}
+                  </div>
+                ) : (
+                  <div className="pt-1 text-amber-800 font-medium">
+                    Email ini belum terdaftar di Data Guru. Hubungi Admin Sekolah untuk menambahkan email Google Anda.
+                  </div>
+                )}
+              </div>
+
+              {matchedTeacher && matchedTeacher.pin_code && matchedTeacher.pin_code.trim().length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">
+                    PIN Individual Guru
+                  </label>
+                  <div className="relative mt-1.5">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="password"
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value)}
+                      placeholder="Masukkan PIN Guru dari Admin"
+                      className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 font-mono text-sm focus:border-[#1D4ED8] focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="submit"
+                  disabled={loading || checkingRole || !matchedTeacher}
+                  className="w-full rounded-lg bg-[#1D4ED8] py-2.5 text-sm font-semibold text-white hover:bg-[#1e40af] disabled:opacity-50"
+                >
+                  {loading ? 'Memeriksa Akses...' : 'Masuk Panel Guru'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleSwitchAccount}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Ganti Akun Google
+                </button>
+              </div>
             </form>
           )}
         </div>
