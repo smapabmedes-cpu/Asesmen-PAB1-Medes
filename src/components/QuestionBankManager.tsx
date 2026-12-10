@@ -4,7 +4,9 @@ import {
   Check,
   Download,
   Edit3,
+  FileText,
   Image as ImageIcon,
+  ImagePlus,
   Plus,
   RefreshCw,
   Trash2,
@@ -36,10 +38,15 @@ import type {
   Teacher,
 } from '../types/cbt';
 import {
+  downloadQuestionTemplateDocx,
   downloadQuestionTemplateExcel,
   parseQuestionsFromFile,
 } from '../utils/clientImporter';
-import { formatWibDateTime } from '../utils/formatters';
+import {
+  compressQuestionImageFileToDataUrl,
+  formatWibDateTime,
+  isSafeDisplayUrl,
+} from '../utils/formatters';
 import { MathRichText } from './MathRichText';
 
 interface QuestionBankManagerProps {
@@ -85,6 +92,7 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
   const [qType, setQType] = useState<QuestionType>('PG_BIASA');
   const [qPrompt, setQPrompt] = useState('');
   const [qImageUrl, setQImageUrl] = useState('');
+  const [qImageBusy, setQImageBusy] = useState(false);
   const [qAudioUrl, setQAudioUrl] = useState('');
   const [qAudioMaxPlays, setQAudioMaxPlays] = useState(2);
   const [qWeight, setQWeight] = useState(1);
@@ -488,8 +496,25 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
     }
   };
 
+  const handleImportQuestionImage = async (file: File) => {
+    setQImageBusy(true);
+    setErrorMsg(null);
+    try {
+      const dataUrl = await compressQuestionImageFileToDataUrl(file);
+      setQImageUrl(dataUrl);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor gambar soal.');
+    } finally {
+      setQImageBusy(false);
+    }
+  };
+
   const handleDownloadTemplate = async () => {
     await downloadQuestionTemplateExcel();
+  };
+
+  const handleDownloadTemplateDocx = async () => {
+    await downloadQuestionTemplateDocx();
   };
 
   const activePkg = packages.find((p) => p.id === selectedPkgId);
@@ -717,6 +742,16 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
                         <div className="mt-2 text-sm text-slate-900">
                           <MathRichText text={q.prompt} />
                         </div>
+                        {q.image_url && isSafeDisplayUrl(q.image_url) && (
+                          <div className="mt-2">
+                            <img
+                              src={q.image_url}
+                              alt={`Gambar soal ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-24 rounded-lg border border-slate-200 bg-slate-50 object-contain p-1"
+                            />
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
@@ -779,14 +814,24 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={handleDownloadTemplate}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50"
-              >
-                <Download className="h-4 w-4" />
-                Unduh Template Excel (.xlsx)
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50"
+                >
+                  <Download className="h-4 w-4" />
+                  Unduh Template Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplateDocx}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                >
+                  <FileText className="h-4 w-4" />
+                  Unduh Template Word (.docx)
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -1113,8 +1158,8 @@ Kunci: A   Bobot: 2`}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
                 <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-700">URL Gambar Pendukung (HTTPS)</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700">Gambar Pendukung Soal</span>
                     {!canUploadImage && (
                       <span className="text-[11px] font-medium text-amber-700">
                         Dibatasi Admin Sekolah
@@ -1122,22 +1167,66 @@ Kunci: A   Bobot: 2`}
                     )}
                   </div>
                   {canUploadImage ? (
-                    <div className="mt-2 space-y-1.5">
-                      <input
-                        type="url"
-                        value={qImageUrl}
-                        onChange={(e) => setQImageUrl(e.target.value)}
-                        placeholder="https://... (tautan gambar publik)"
-                        className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                      />
-                      {qImageUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setQImageUrl('')}
-                          className="text-xs text-red-600 hover:underline"
-                        >
-                          Hapus Gambar
-                        </button>
+                    <div className="mt-2 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e40af] cursor-pointer transition-colors">
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>{qImageBusy ? 'Memproses...' : 'Import Gambar (.PNG/.JPG)'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            disabled={qImageBusy}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                void handleImportQuestionImage(file);
+                              }
+                              e.target.value = '';
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                        {qImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setQImageUrl('')}
+                            className="rounded border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                          >
+                            Hapus Gambar
+                          </button>
+                        )}
+                      </div>
+
+                      {qImageUrl.startsWith('data:image/') ? (
+                        <div className="flex items-center justify-between gap-2 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] text-emerald-900">
+                          <span>Gambar lokal siap disimpan ke soal.</span>
+                          <button
+                            type="button"
+                            onClick={() => setQImageUrl('')}
+                            className="font-semibold underline"
+                          >
+                            Pakai URL
+                          </button>
+                        </div>
+                      ) : (
+                        <input
+                          type="url"
+                          value={qImageUrl}
+                          onChange={(e) => setQImageUrl(e.target.value)}
+                          placeholder="Atau tempel URL gambar HTTPS (https://...)"
+                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                        />
+                      )}
+
+                      {qImageUrl && isSafeDisplayUrl(qImageUrl) && (
+                        <div className="rounded-lg border border-slate-200 bg-white p-2 flex justify-center">
+                          <img
+                            src={qImageUrl}
+                            alt="Pratinjau gambar soal"
+                            referrerPolicy="no-referrer"
+                            className="max-h-28 w-auto object-contain rounded"
+                          />
+                        </div>
                       )}
                     </div>
                   ) : (

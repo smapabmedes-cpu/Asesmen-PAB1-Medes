@@ -115,16 +115,18 @@ export async function parseQuestionsFromFile(file: File): Promise<ImportedQuesti
 
     const blocks: string[][] = [];
     let current: string[] = [];
+    let started = false;
 
     for (const line of lines) {
       if (/^(\d+[.)]|\[SOAL\])\s+/i.test(line)) {
-        if (current.length > 0) blocks.push(current);
+        if (started && current.length > 0) blocks.push(current);
         current = [line.replace(/^(\d+[.)]|\[SOAL\])\s+/i, '').trim()];
-      } else {
+        started = true;
+      } else if (started) {
         current.push(line);
       }
     }
-    if (current.length > 0) blocks.push(current);
+    if (started && current.length > 0) blocks.push(current);
 
     const drafts: ImportedQuestionDraft[] = [];
     for (const block of blocks) {
@@ -593,4 +595,201 @@ export async function downloadTeachersExcel(
   await writeXlsxFile([header, ...rows], {
     sheet: 'Daftar Guru',
   }).toFile('Daftar_Guru_CBT.xlsx');
+}
+
+function escapeXmlText(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Bytes(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc = CRC32_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildStoredZip(entries: Array<{ name: string; content: string }>): Blob {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const dataBytes = encoder.encode(entry.content);
+    const crc = crc32Bytes(dataBytes);
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, dataBytes.length, true);
+    lv.setUint32(22, dataBytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, dataBytes.length, true);
+    cv.setUint32(24, dataBytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(localHeader, dataBytes);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + dataBytes.length;
+  }
+
+  let centralSize = 0;
+  for (const part of centralParts) centralSize += part.length;
+
+  const endRecord = new Uint8Array(22);
+  const ev = new DataView(endRecord.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const blobParts: BlobPart[] = [
+    ...localParts.map((u) => new Uint8Array(u)),
+    ...centralParts.map((u) => new Uint8Array(u)),
+    new Uint8Array(endRecord),
+  ];
+
+  return new Blob(blobParts, {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+}
+
+export async function downloadQuestionTemplateDocx(): Promise<void> {
+  const paragraphs: Array<{ text: string; bold?: boolean }> = [
+    { text: 'TEMPLATE IMPORT SOAL CBT STANDAR ANBK / AKM (.DOCX)', bold: true },
+    {
+      text: 'Petunjuk: Mulai setiap soal dengan nomor (contoh: 1. Teks soal). Baris di atas nomor 1 ini otomatis diabaikan saat import.',
+    },
+    { text: '' },
+    { text: '1. Jika diketahui persamaan linear $2x + 4 = 10$, maka nilai $x$ adalah...', bold: true },
+    { text: 'Tipe: PG_BIASA' },
+    { text: 'A. $2$' },
+    { text: 'B. $3$' },
+    { text: 'C. $4$' },
+    { text: 'D. $5$' },
+    { text: 'E. $6$' },
+    { text: 'Kunci: B' },
+    { text: 'Bobot: 2' },
+    { text: '' },
+    { text: '2. Manakah bilangan prima di bawah ini? (Pilih lebih dari satu jawaban benar)', bold: true },
+    { text: 'Tipe: PG_KOMPLEKS' },
+    { text: 'A. $2$' },
+    { text: 'B. $4$' },
+    { text: 'C. $5$' },
+    { text: 'D. $9$' },
+    { text: 'E. $11$' },
+    { text: 'Kunci: A,C,E' },
+    { text: 'Bobot: 3' },
+    { text: '' },
+    { text: '3. Evaluasi pernyataan berikut mengenai segitiga siku-siku:', bold: true },
+    { text: 'Tipe: BENAR_SALAH' },
+    { text: 'A. Jumlah sudut dalam segitiga adalah $180^\\circ$.' },
+    { text: 'B. Teorema Pythagoras berlaku untuk semua segitiga sembarang.' },
+    { text: 'C. Sisi miring merupakan sisi terpanjang pada segitiga siku-siku.' },
+    { text: 'Kunci: B,S,B' },
+    { text: 'Bobot: 3' },
+    { text: '' },
+    { text: '4. Pasangkan besaran pokok berikut dengan satuan SI yang tepat:', bold: true },
+    { text: 'Tipe: MENJODOHKAN' },
+    { text: 'A. Massa | Kilogram (kg)' },
+    { text: 'B. Waktu | Sekon (s)' },
+    { text: 'C. Arus Listrik | Ampere (A)' },
+    { text: 'Bobot: 4' },
+  ];
+
+  const bodyXml = paragraphs
+    .map((p) => {
+      if (!p.text) return '<w:p/>';
+      const rPr = p.bold ? '<w:rPr><w:b/></w:rPr>' : '';
+      return `<w:p><w:r>${rPr}<w:t xml:space="preserve">${escapeXmlText(p.text)}</w:t></w:r></w:p>`;
+    })
+    .join('');
+
+  const contentTypesXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+    '</Types>';
+
+  const rootRelsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+    '</Relationships>';
+
+  const docRelsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
+
+  const documentXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:body>${bodyXml}<w:sectPr/></w:body></w:document>`;
+
+  const blob = buildStoredZip([
+    { name: '[Content_Types].xml', content: contentTypesXml },
+    { name: '_rels/.rels', content: rootRelsXml },
+    { name: 'word/_rels/document.xml.rels', content: docRelsXml },
+    { name: 'word/document.xml', content: documentXml },
+  ]);
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Template_Import_Soal_CBT_ANBK.docx';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

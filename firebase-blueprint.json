@@ -171,7 +171,7 @@
         "teacher_email": { "type": "string", "maxLength": 180 },
         "question_type": { "type": "string", "enum": ["PG_BIASA", "PG_KOMPLEKS", "BENAR_SALAH", "MENJODOHKAN"] },
         "prompt": { "type": "string", "minLength": 1, "maxLength": 15000 },
-        "image_url": { "type": "string", "maxLength": 1000 },
+        "image_url": { "type": "string", "maxLength": 200000 },
         "audio_url": { "type": "string", "maxLength": 1000 },
         "audio_max_plays": { "type": "number" },
         "options": { "type": "object" },

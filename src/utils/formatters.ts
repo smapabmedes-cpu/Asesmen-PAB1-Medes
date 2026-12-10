@@ -59,7 +59,10 @@ export function resolveSchoolLogoSrc(url: string | null | undefined): string {
   return isSafeDisplayUrl(url) ? (url as string).trim() : DEFAULT_SCHOOL_LOGO_URL;
 }
 
-export async function compressLogoFileToDataUrl(file: File): Promise<string> {
+async function compressImageWithCandidates(
+  file: File,
+  candidates: Array<{ maxDim: number; mime: 'image/png' | 'image/webp' | 'image/jpeg'; quality?: number }>
+): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Berkas harus berupa gambar (PNG, JPG, WebP, GIF, atau SVG).');
   }
@@ -79,8 +82,8 @@ export async function compressLogoFileToDataUrl(file: File): Promise<string> {
     const srcW = img.naturalWidth || img.width || 256;
     const srcH = img.naturalHeight || img.height || 256;
 
-    const tryEncode = (maxDim: number, mime: 'image/png' | 'image/webp' | 'image/jpeg', quality?: number): string => {
-      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    for (const c of candidates) {
+      const scale = Math.min(1, c.maxDim / Math.max(srcW, srcH));
       const targetW = Math.max(1, Math.round(srcW * scale));
       const targetH = Math.max(1, Math.round(srcH * scale));
       const canvas = document.createElement('canvas');
@@ -90,35 +93,44 @@ export async function compressLogoFileToDataUrl(file: File): Promise<string> {
       if (!ctx) {
         throw new Error('Browser tidak mendukung pemrosesan gambar kanvas.');
       }
-      if (mime === 'image/jpeg') {
+      if (c.mime === 'image/jpeg') {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, targetW, targetH);
       } else {
         ctx.clearRect(0, 0, targetW, targetH);
       }
       ctx.drawImage(img, 0, 0, targetW, targetH);
-      return quality !== undefined ? canvas.toDataURL(mime, quality) : canvas.toDataURL(mime);
-    };
-
-    const candidates: Array<() => string> = [
-      () => tryEncode(256, 'image/webp', 0.9),
-      () => tryEncode(256, 'image/png'),
-      () => tryEncode(220, 'image/webp', 0.82),
-      () => tryEncode(180, 'image/webp', 0.75),
-      () => tryEncode(160, 'image/jpeg', 0.78),
-    ];
-
-    for (const make of candidates) {
-      const dataUrl = make();
+      const dataUrl =
+        c.quality !== undefined ? canvas.toDataURL(c.mime, c.quality) : canvas.toDataURL(c.mime);
       if (SAFE_DATA_IMAGE_REGEX.test(dataUrl) && dataUrl.length <= 180000) {
         return dataUrl;
       }
     }
 
-    throw new Error('Gambar logo terlalu kompleks setelah dikompresi. Gunakan gambar yang lebih sederhana.');
+    throw new Error('Ukuran gambar masih terlalu besar setelah dikompresi. Gunakan gambar lain yang lebih ringan.');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export async function compressLogoFileToDataUrl(file: File): Promise<string> {
+  return compressImageWithCandidates(file, [
+    { maxDim: 256, mime: 'image/webp', quality: 0.9 },
+    { maxDim: 256, mime: 'image/png' },
+    { maxDim: 220, mime: 'image/webp', quality: 0.82 },
+    { maxDim: 180, mime: 'image/webp', quality: 0.75 },
+    { maxDim: 160, mime: 'image/jpeg', quality: 0.78 },
+  ]);
+}
+
+export async function compressQuestionImageFileToDataUrl(file: File): Promise<string> {
+  return compressImageWithCandidates(file, [
+    { maxDim: 800, mime: 'image/webp', quality: 0.86 },
+    { maxDim: 720, mime: 'image/webp', quality: 0.78 },
+    { maxDim: 640, mime: 'image/jpeg', quality: 0.82 },
+    { maxDim: 560, mime: 'image/webp', quality: 0.72 },
+    { maxDim: 480, mime: 'image/jpeg', quality: 0.74 },
+  ]);
 }
 
 export function formatParticipantNumberClient(

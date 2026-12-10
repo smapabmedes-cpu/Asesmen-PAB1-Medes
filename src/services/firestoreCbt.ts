@@ -1093,6 +1093,10 @@ export async function createQuestion(
   }
 ): Promise<string> {
   const uid = authSession.uid || auth.currentUser?.uid || '';
+  const cleanImageUrl = (input.image_url || '').trim();
+  if (cleanImageUrl.length > 200000) {
+    throw new Error('Ukuran gambar soal terlalu besar. Gunakan gambar lain yang lebih ringan.');
+  }
   const qId = crypto.randomUUID();
   try {
     const batch = writeBatch(db);
@@ -1101,7 +1105,7 @@ export async function createQuestion(
       teacher_email: pkg.teacher_email || '',
       question_type: input.question_type,
       prompt: input.prompt.trim().slice(0, 15000),
-      image_url: (input.image_url || '').trim().slice(0, 1000),
+      image_url: cleanImageUrl,
       audio_url: (input.audio_url || '').trim().slice(0, 1000),
       audio_max_plays: Math.max(1, Math.min(10, Number(input.audio_max_plays) || 2)),
       options: input.options,
@@ -1146,12 +1150,16 @@ export async function updateQuestion(
     weight: number;
   }
 ): Promise<void> {
+  const cleanImageUrl = (input.image_url || '').trim();
+  if (cleanImageUrl.length > 200000) {
+    throw new Error('Ukuran gambar soal terlalu besar. Gunakan gambar lain yang lebih ringan.');
+  }
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'exam_packages', pkgId, 'questions', qId), {
       question_type: input.question_type,
       prompt: input.prompt.trim().slice(0, 15000),
-      image_url: (input.image_url || '').trim().slice(0, 1000),
+      image_url: cleanImageUrl,
       audio_url: (input.audio_url || '').trim().slice(0, 1000),
       audio_max_plays: Math.max(1, Math.min(10, Number(input.audio_max_plays) || 2)),
       options: input.options,

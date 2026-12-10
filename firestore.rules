@@ -189,7 +189,7 @@ service cloud.firestore {
         && data.teacher_email is string && data.teacher_email.size() <= 180
         && data.question_type in ['PG_BIASA', 'PG_KOMPLEKS', 'BENAR_SALAH', 'MENJODOHKAN']
         && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 15000
-        && data.image_url is string && data.image_url.size() <= 1000
+        && data.image_url is string && data.image_url.size() <= 200000
         && data.audio_url is string && data.audio_url.size() <= 1000
         && data.audio_max_plays is number && data.audio_max_plays >= 1 && data.audio_max_plays <= 10
         && data.options is map && data.options.size() <= 10
