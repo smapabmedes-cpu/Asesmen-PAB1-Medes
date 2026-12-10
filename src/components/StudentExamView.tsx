@@ -25,23 +25,26 @@ import {
 import type {
   ActiveStudentExamPayload,
   ExamSessionStatus,
+  SchoolSettings,
   StudentAnswerValue,
   StudentQuestionView,
 } from '../types/cbt';
 import { playProctorAlarmSound } from '../utils/audioAlert';
-import { formatCountdown, isSafeDisplayUrl } from '../utils/formatters';
+import { formatCountdown, isSafeDisplayUrl, resolveSchoolLogoSrc } from '../utils/formatters';
 import { ExamQuestionAudioPlayer } from './ExamQuestionAudioPlayer';
 import { MathRichText } from './MathRichText';
 
 interface StudentExamViewProps {
   sessionToken: string;
   initialExam: ActiveStudentExamPayload;
+  school?: SchoolSettings;
   onExitToLogin: () => void;
 }
 
 export const StudentExamView: React.FC<StudentExamViewProps> = ({
   sessionToken,
   initialExam,
+  school,
   onExitToLogin,
 }) => {
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -487,9 +490,8 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
         ? 'text-lg leading-relaxed'
         : 'text-base leading-relaxed';
 
-  const logoSrc = isSafeDisplayUrl(initialExam.school.logo_url)
-    ? initialExam.school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const activeSchool = school || initialExam.school;
+  const logoSrc = resolveSchoolLogoSrc(activeSchool.logo_url);
 
   const isLastQuestion = currentIdx === questions.length - 1;
   const lowTime = remainingSeconds <= 300;
@@ -503,13 +505,13 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={logoSrc}
-              alt={initialExam.school.school_name}
+              alt={activeSchool.school_name}
               referrerPolicy="no-referrer"
               className="h-9 w-9 rounded bg-white object-contain p-0.5 shrink-0"
             />
             <div className="min-w-0">
               <div className="font-display text-sm font-bold truncate">
-                {initialExam.school.school_name}
+                {activeSchool.school_name}
               </div>
               <div className="text-[11px] text-blue-200 truncate">
                 No. Peserta: <span className="font-mono">{initialExam.participant_number}</span>

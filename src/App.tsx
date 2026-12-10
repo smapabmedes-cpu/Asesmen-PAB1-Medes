@@ -6,8 +6,13 @@ import { StudentExamView } from './components/StudentExamView';
 import { StudentLoginPage } from './components/StudentLoginPage';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { auth, signInWithGoogle, signOutFirebase } from './firebase';
-import { DEFAULT_SCHOOL_SETTINGS, fetchSchoolSettings } from './services/firestoreCbt';
+import {
+  DEFAULT_SCHOOL_SETTINGS,
+  fetchSchoolSettings,
+  subscribeSchoolSettings,
+} from './services/firestoreCbt';
 import type { ActiveStudentExamPayload, AuthSession, SchoolSettings } from './types/cbt';
+import { resolveSchoolLogoSrc } from './utils/formatters';
 
 type AppRoute = 'STUDENT_LOGIN' | 'STUDENT_EXAM' | 'PANEL_AUTH' | 'ADMIN_PANEL' | 'TEACHER_PANEL';
 
@@ -36,8 +41,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refreshSchool();
-  }, [refreshSchool]);
+    const unsub = subscribeSchoolSettings(
+      (data) => {
+        setSchool(data);
+      },
+      () => {
+        setLoadingSchool(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const logoHref = resolveSchoolLogoSrc(school.logo_url);
+    let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!iconLink) {
+      iconLink = document.createElement('link');
+      iconLink.rel = 'icon';
+      document.head.appendChild(iconLink);
+    }
+    iconLink.href = logoHref;
+  }, [school.logo_url]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -72,6 +96,7 @@ export default function App() {
       <StudentExamView
         sessionToken={studentSessionToken}
         initialExam={activeExam}
+        school={school}
         onExitToLogin={() => {
           setActiveExam(null);
           setStudentSessionToken('');

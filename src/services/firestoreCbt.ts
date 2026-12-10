@@ -110,6 +110,40 @@ export async function fetchSchoolSettings(): Promise<SchoolSettings> {
   }
 }
 
+export function subscribeSchoolSettings(
+  onUpdate: (settings: SchoolSettings) => void,
+  onReady?: () => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'settings', 'school'),
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data();
+        onUpdate({
+          school_name: String(d.school_name || DEFAULT_SCHOOL_SETTINGS.school_name),
+          header_subtitle: String(d.header_subtitle ?? DEFAULT_SCHOOL_SETTINGS.header_subtitle),
+          portal_title: String(d.portal_title || DEFAULT_SCHOOL_SETTINGS.portal_title),
+          logo_url: String(d.logo_url || DEFAULT_SCHOOL_SETTINGS.logo_url),
+          participant_no_template: String(
+            d.participant_no_template || DEFAULT_SCHOOL_SETTINGS.participant_no_template
+          ),
+          default_token: String(d.default_token || DEFAULT_SCHOOL_SETTINGS.default_token),
+          default_duration: Number(d.default_duration || DEFAULT_SCHOOL_SETTINGS.default_duration),
+          show_score_to_student: Boolean(d.show_score_to_student ?? true),
+          admin_pin_configured: true,
+          admin_env_override: false,
+        });
+      } else {
+        onUpdate(DEFAULT_SCHOOL_SETTINGS);
+      }
+      onReady?.();
+    },
+    () => {
+      onReady?.();
+    }
+  );
+}
+
 export async function saveSchoolSettings(
   uid: string,
   payload: {
@@ -123,12 +157,16 @@ export async function saveSchoolSettings(
     show_score_to_student: boolean;
   }
 ): Promise<void> {
+  const cleanLogoUrl = payload.logo_url.trim() || DEFAULT_SCHOOL_SETTINGS.logo_url;
+  if (cleanLogoUrl.length > 200000) {
+    throw new Error('Ukuran logo terlalu besar. Gunakan gambar lain atau URL yang lebih pendek.');
+  }
   try {
     await setDoc(doc(db, 'settings', 'school'), {
       school_name: payload.school_name.trim().slice(0, 150),
       header_subtitle: payload.header_subtitle.trim().slice(0, 200),
       portal_title: payload.portal_title.trim().slice(0, 150),
-      logo_url: (payload.logo_url.trim() || DEFAULT_SCHOOL_SETTINGS.logo_url).slice(0, 500),
+      logo_url: cleanLogoUrl,
       participant_no_template: (payload.participant_no_template.trim() || '{KELAS}-{JURUSAN}-{NO4}').slice(0, 80),
       default_token: (payload.default_token.trim().toUpperCase() || 'ANBK26').slice(0, 24),
       default_duration: Math.max(5, Math.min(360, Number(payload.default_duration) || 90)),

@@ -1,7 +1,7 @@
 import { Printer } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { ExamPackage, SchoolSettings, Student } from '../types/cbt';
-import { formatParticipantNumberClient, isSafeDisplayUrl } from '../utils/formatters';
+import { formatParticipantNumberClient, resolveSchoolLogoSrc } from '../utils/formatters';
 
 interface PrintDocumentsViewProps {
   school: SchoolSettings;
@@ -41,9 +41,7 @@ export const PrintDocumentsView: React.FC<PrintDocumentsViewProps> = ({
   }, [students, filterRoom, filterClass]);
 
   const selectedPkg = packages.find((p) => p.id === selectedPkgId) || packages[0];
-  const logoSrc = isSafeDisplayUrl(school.logo_url)
-    ? school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const logoSrc = resolveSchoolLogoSrc(school.logo_url);
 
   return (
     <div className="space-y-6">

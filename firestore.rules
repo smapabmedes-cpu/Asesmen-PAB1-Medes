@@ -57,7 +57,7 @@ service cloud.firestore {
         && data.school_name is string && data.school_name.size() >= 1 && data.school_name.size() <= 150
         && data.header_subtitle is string && data.header_subtitle.size() <= 200
         && data.portal_title is string && data.portal_title.size() >= 1 && data.portal_title.size() <= 150
-        && data.logo_url is string && data.logo_url.size() <= 500
+        && data.logo_url is string && data.logo_url.size() <= 200000
         && data.participant_no_template is string && data.participant_no_template.size() >= 1 && data.participant_no_template.size() <= 80
         && data.default_token is string && data.default_token.size() >= 2 && data.default_token.size() <= 24
         && data.default_duration is number && data.default_duration >= 5 && data.default_duration <= 360

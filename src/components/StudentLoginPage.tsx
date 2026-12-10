@@ -20,7 +20,7 @@ import type {
   Student,
   StudentAnswerValue,
 } from '../types/cbt';
-import { isSafeDisplayUrl } from '../utils/formatters';
+import { resolveSchoolLogoSrc } from '../utils/formatters';
 
 interface StudentLoginPageProps {
   school: SchoolSettings;
@@ -188,9 +188,7 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
     onStartExam(pendingExam.sessionToken, pendingExam.exam);
   };
 
-  const logoSrc = isSafeDisplayUrl(school.logo_url)
-    ? school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const logoSrc = resolveSchoolLogoSrc(school.logo_url);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">

@@ -13,10 +13,12 @@ import {
   FileSpreadsheet,
   FileUp,
   GraduationCap,
+  ImagePlus,
   LogOut,
   Menu,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   StopCircle,
   Ticket,
@@ -63,10 +65,12 @@ import {
   parseTeachersFromFile,
 } from '../utils/clientImporter';
 import {
+  compressLogoFileToDataUrl,
+  DEFAULT_SCHOOL_LOGO_URL,
   formatCountdown,
   formatParticipantNumberClient,
   formatWibDateTime,
-  isSafeDisplayUrl,
+  resolveSchoolLogoSrc,
 } from '../utils/formatters';
 import { PrintDocumentsView } from './PrintDocumentsView';
 import { QuestionBankManager } from './QuestionBankManager';
@@ -123,7 +127,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     default_duration: school.default_duration,
     show_score_to_student: school.show_score_to_student,
   });
+  const [idLogoBusy, setIdLogoBusy] = useState(false);
   const [idSavedMsg, setIdSavedMsg] = useState<string | null>(null);
+  const [idErrorMsg, setIdErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIdForm({
+      school_name: school.school_name,
+      header_subtitle: school.header_subtitle,
+      portal_title: school.portal_title,
+      logo_url: school.logo_url,
+      participant_no_template: school.participant_no_template,
+      default_token: school.default_token,
+      default_duration: school.default_duration,
+      show_score_to_student: school.show_score_to_student,
+    });
+  }, [
+    school.school_name,
+    school.header_subtitle,
+    school.portal_title,
+    school.logo_url,
+    school.participant_no_template,
+    school.default_token,
+    school.default_duration,
+    school.show_score_to_student,
+  ]);
 
   // 3. Teachers form & bulk import
   const [teacherMode, setTeacherMode] = useState<'SINGLE' | 'BULK'>('SINGLE');
@@ -225,9 +253,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
     setIdSavedMsg(null);
-    await saveSchoolSettings(auth.uid || '', idForm);
-    await onRefreshSchool();
-    setIdSavedMsg('Identitas sekolah dan konfigurasi berhasil disimpan ke Cloud Firestore.');
+    setIdErrorMsg(null);
+    try {
+      await saveSchoolSettings(auth.uid || '', idForm);
+      await onRefreshSchool();
+      setIdSavedMsg('Identitas sekolah dan konfigurasi berhasil disimpan ke Cloud Firestore.');
+    } catch (err) {
+      setIdErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan identitas sekolah.');
+    }
+  };
+
+  const handleImportLogoFile = async (file: File) => {
+    setIdLogoBusy(true);
+    setIdSavedMsg(null);
+    setIdErrorMsg(null);
+    try {
+      const dataUrl = await compressLogoFileToDataUrl(file);
+      const nextForm = { ...idForm, logo_url: dataUrl };
+      setIdForm(nextForm);
+      await saveSchoolSettings(auth.uid || '', nextForm);
+      await onRefreshSchool();
+      setIdSavedMsg('Logo berhasil diimpor dari perangkat dan langsung diterapkan ke seluruh halaman.');
+    } catch (err) {
+      setIdErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor logo sekolah.');
+    } finally {
+      setIdLogoBusy(false);
+    }
+  };
+
+  const handleResetLogo = async () => {
+    setIdLogoBusy(true);
+    setIdSavedMsg(null);
+    setIdErrorMsg(null);
+    try {
+      const nextForm = { ...idForm, logo_url: DEFAULT_SCHOOL_LOGO_URL };
+      setIdForm(nextForm);
+      await saveSchoolSettings(auth.uid || '', nextForm);
+      await onRefreshSchool();
+      setIdSavedMsg('Logo dikembalikan ke lambang default dan diterapkan ke seluruh halaman.');
+    } catch (err) {
+      setIdErrorMsg(err instanceof Error ? err.message : 'Gagal mereset logo sekolah.');
+    } finally {
+      setIdLogoBusy(false);
+    }
   };
 
   // Teachers CRUD + Bulk Import + Excel Export
@@ -479,9 +547,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   }, [students, studentSearch]);
 
-  const logoSrc = isSafeDisplayUrl(school.logo_url)
-    ? school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const logoSrc = resolveSchoolLogoSrc(school.logo_url);
 
   const selectMenu = (id: AdminSection) => {
     setSection(id);
@@ -834,16 +900,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-medium text-slate-700">
-                      URL Logo Sekolah (HTTPS atau aset bawaan)
+                    <label className="block font-medium text-slate-700 mb-2">
+                      Logo Instansi / Sekolah
                     </label>
-                    <input
-                      type="text"
-                      value={idForm.logo_url}
-                      onChange={(e) => setIdForm((p) => ({ ...p, logo_url: e.target.value }))}
-                      placeholder="https://... atau /src/assets/images/school_emblem_logo_1796796355286.jpg"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-xs"
-                    />
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+                      <div className="h-20 w-20 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+                        <img
+                          src={resolveSchoolLogoSrc(idForm.logo_url)}
+                          alt="Pratinjau Logo Sekolah"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0 space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1e40af] cursor-pointer transition-colors">
+                            <ImagePlus className="h-4 w-4" />
+                            <span>{idLogoBusy ? 'Memproses & Menerapkan...' : 'Import Gambar Logo (.PNG / .JPG / .WebP)'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                              disabled={idLogoBusy}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleImportLogoFile(file);
+                                }
+                                e.target.value = '';
+                              }}
+                              className="sr-only"
+                            />
+                          </label>
+
+                          {idForm.logo_url !== DEFAULT_SCHOOL_LOGO_URL && (
+                            <button
+                              type="button"
+                              disabled={idLogoBusy}
+                              onClick={() => void handleResetLogo()}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Reset Default
+                            </button>
+                          )}
+                        </div>
+
+                        {idForm.logo_url.startsWith('data:image/') ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
+                            <span>Logo lokal terpasang dan tersinkron otomatis ke seluruh portal &amp; dokumen cetak.</span>
+                            <button
+                              type="button"
+                              onClick={() => setIdForm((p) => ({ ...p, logo_url: '' }))}
+                              className="font-semibold text-emerald-800 underline hover:text-emerald-950"
+                            >
+                              Ganti dengan URL
+                            </button>
+                          </div>
+                        ) : (
+                          <div>
+                            <input
+                              type="text"
+                              value={idForm.logo_url}
+                              onChange={(e) => setIdForm((p) => ({ ...p, logo_url: e.target.value }))}
+                              placeholder="Atau tempel URL HTTPS logo (https://...)"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500">
+                          Gambar dari perangkat akan dikompresi otomatis (maks. 256×256 px) dan langsung berubah di Header Ujian, Portal Siswa, Panel Guru, Kartu Ujian, dan Daftar Hadir.
+                        </p>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="sm:col-span-2">
@@ -911,6 +1040,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   />
                   <span>Tampilkan nilai akhir langsung ke siswa setelah ujian selesai</span>
                 </label>
+
+                {idErrorMsg && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-900">
+                    {idErrorMsg}
+                  </p>
+                )}
 
                 {idSavedMsg && (
                   <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900">

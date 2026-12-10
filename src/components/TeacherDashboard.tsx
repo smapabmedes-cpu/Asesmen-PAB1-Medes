@@ -1,7 +1,7 @@
 import { BarChart3, FilePlus2, FileUp, LogOut, Menu, Ticket, X } from 'lucide-react';
 import React, { useState } from 'react';
 import type { AuthSession, SchoolSettings } from '../types/cbt';
-import { isSafeDisplayUrl } from '../utils/formatters';
+import { resolveSchoolLogoSrc } from '../utils/formatters';
 import { QuestionBankManager } from './QuestionBankManager';
 import { ResultsAndAnalysisTab } from './ResultsAndAnalysisTab';
 
@@ -22,9 +22,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [resultsSubTab, setResultsSubTab] = useState<'REKAP' | 'ANALISIS'>('REKAP');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const logoSrc = isSafeDisplayUrl(school.logo_url)
-    ? school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const logoSrc = resolveSchoolLogoSrc(school.logo_url);
 
   const navItems: Array<{ id: TeacherSection; label: string; icon: React.ReactNode }> = [
     { id: 'PACKAGES', label: 'Paket Ujian & Jadwal', icon: <Ticket className="h-4 w-4 shrink-0" /> },

@@ -34,17 +34,90 @@ export function formatWibDateTime(str: string | null | undefined): string {
   );
 }
 
+export const DEFAULT_SCHOOL_LOGO_URL = '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+
+const SAFE_DATA_IMAGE_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
 export function isSafeDisplayUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) {
     return !trimmed.includes('..');
   }
+  if (SAFE_DATA_IMAGE_REGEX.test(trimmed)) {
+    return trimmed.length <= 200000;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
+  }
+}
+
+export function resolveSchoolLogoSrc(url: string | null | undefined): string {
+  return isSafeDisplayUrl(url) ? (url as string).trim() : DEFAULT_SCHOOL_LOGO_URL;
+}
+
+export async function compressLogoFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Berkas harus berupa gambar (PNG, JPG, WebP, GIF, atau SVG).');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Ukuran berkas gambar maksimal 10 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca berkas gambar. Pastikan file tidak rusak.'));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width || 256;
+    const srcH = img.naturalHeight || img.height || 256;
+
+    const tryEncode = (maxDim: number, mime: 'image/png' | 'image/webp' | 'image/jpeg', quality?: number): string => {
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      const targetW = Math.max(1, Math.round(srcW * scale));
+      const targetH = Math.max(1, Math.round(srcH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Browser tidak mendukung pemrosesan gambar kanvas.');
+      }
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+      } else {
+        ctx.clearRect(0, 0, targetW, targetH);
+      }
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      return quality !== undefined ? canvas.toDataURL(mime, quality) : canvas.toDataURL(mime);
+    };
+
+    const candidates: Array<() => string> = [
+      () => tryEncode(256, 'image/webp', 0.9),
+      () => tryEncode(256, 'image/png'),
+      () => tryEncode(220, 'image/webp', 0.82),
+      () => tryEncode(180, 'image/webp', 0.75),
+      () => tryEncode(160, 'image/jpeg', 0.78),
+    ];
+
+    for (const make of candidates) {
+      const dataUrl = make();
+      if (SAFE_DATA_IMAGE_REGEX.test(dataUrl) && dataUrl.length <= 180000) {
+        return dataUrl;
+      }
+    }
+
+    throw new Error('Gambar logo terlalu kompleks setelah dikompresi. Gunakan gambar yang lebih sederhana.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
 }
 

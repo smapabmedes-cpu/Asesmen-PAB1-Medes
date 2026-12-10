@@ -18,7 +18,7 @@ import {
   resolveTeacherForUser,
 } from '../services/firestoreCbt';
 import type { AuthSession, SchoolSettings, Teacher } from '../types/cbt';
-import { isSafeDisplayUrl } from '../utils/formatters';
+import { resolveSchoolLogoSrc } from '../utils/formatters';
 
 interface PanelAuthPageProps {
   school: SchoolSettings;
@@ -156,9 +156,7 @@ export const PanelAuthPage: React.FC<PanelAuthPageProps> = ({
     }
   };
 
-  const logoSrc = isSafeDisplayUrl(school.logo_url)
-    ? school.logo_url
-    : '/src/assets/images/school_emblem_logo_1796796355286.jpg';
+  const logoSrc = resolveSchoolLogoSrc(school.logo_url);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
