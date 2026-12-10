@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Asesmen Sekolah SMA/SMK",
+  "description": "Aplikasi web Computer-Based Test (CBT) standar ANBK Kemdikbud dengan fitur AKM, anti-kecurangan, pemulihan sesi otomatis, dan analisis butir soal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
