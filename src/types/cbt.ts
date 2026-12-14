@@ -234,5 +234,6 @@ export interface ImportedQuestionDraft {
   weight: number;
   audio_max_plays: number;
   valid: boolean;
+  key_configured?: boolean;
   error?: string;
 }

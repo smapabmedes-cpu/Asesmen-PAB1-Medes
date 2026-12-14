@@ -128,6 +128,35 @@ export async function parseQuestionsFromFile(file: File): Promise<ImportedQuesti
     }
     if (started && current.length > 0) blocks.push(current);
 
+    // Fallback for unnumbered Word documents (e.g., question text followed directly by A..E options)
+    if (blocks.length === 0 && lines.length > 0) {
+      let unnumbered: string[] = [];
+      let optionCount = 0;
+      let sawTrailingMeta = false;
+      for (const line of lines) {
+        const isOpt = /^([A-E])[.)]\s+(.+)$/i.test(line);
+        const isMeta = /^(Tipe|Kunci|Bobot)\s*:/i.test(line);
+        if (isOpt) {
+          optionCount++;
+          sawTrailingMeta = false;
+          unnumbered.push(line);
+        } else if (isMeta) {
+          sawTrailingMeta = true;
+          unnumbered.push(line);
+        } else {
+          if (optionCount >= 2 || sawTrailingMeta) {
+            if (unnumbered.length > 0) blocks.push(unnumbered);
+            unnumbered = [line];
+            optionCount = 0;
+            sawTrailingMeta = false;
+          } else {
+            unnumbered.push(line);
+          }
+        }
+      }
+      if (unnumbered.length > 0) blocks.push(unnumbered);
+    }
+
     const drafts: ImportedQuestionDraft[] = [];
     for (const block of blocks) {
       let qType: QuestionType = 'PG_BIASA';
@@ -166,42 +195,56 @@ export async function parseQuestionsFromFile(file: File): Promise<ImportedQuesti
       if (!prompt) continue;
 
       if (qType === 'PG_BIASA') {
-        const correct = kunciRaw.toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
-        const valid = optItems.length >= 2 && Boolean(correct) && optItems.some((o) => o.key === correct);
+        const explicit = kunciRaw.toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+        const hasValidExplicit = Boolean(explicit && optItems.some((o) => o.key === explicit));
+        const valid = optItems.length >= 2;
         drafts.push({
           question_type: qType,
           prompt,
           options: { items: optItems },
-          answer_key: { correct: correct || 'A' },
+          answer_key: { correct: hasValidExplicit ? explicit : optItems[0]?.key || 'A' },
           weight,
           audio_max_plays: 2,
           valid,
-          error: valid ? undefined : 'Pastikan opsi A-E dan baris "Kunci: X" tersedia.',
+          key_configured: hasValidExplicit,
+          error: valid ? undefined : 'Pastikan minimal tersedia 2 pilihan jawaban (A, B, ...).',
         });
       } else if (qType === 'PG_KOMPLEKS') {
-        const correct = [...new Set(kunciRaw.toUpperCase().split(/[,;\s]+/).filter((k) => ['A', 'B', 'C', 'D', 'E'].includes(k)))];
-        const valid = optItems.length >= 2 && correct.length > 0;
+        const explicit = [
+          ...new Set(
+            kunciRaw
+              .toUpperCase()
+              .split(/[,;\s]+/)
+              .filter((k) => ['A', 'B', 'C', 'D', 'E'].includes(k) && optItems.some((o) => o.key === k))
+          ),
+        ];
+        const valid = optItems.length >= 2;
         drafts.push({
           question_type: qType,
           prompt,
           options: { items: optItems },
-          answer_key: { correct },
+          answer_key: { correct: explicit.length > 0 ? explicit : [optItems[0]?.key || 'A'] },
           weight,
           audio_max_plays: 2,
           valid,
-          error: valid ? undefined : 'Pastikan opsi A-E dan "Kunci: A,C" tersedia.',
+          key_configured: explicit.length > 0,
+          error: valid ? undefined : 'Pastikan minimal tersedia 2 pilihan jawaban (A, B, ...).',
         });
       } else if (qType === 'BENAR_SALAH') {
         const statements = optItems.map((o, idx) => ({ id: `s${idx + 1}`, text: o.text }));
         const tokens = kunciRaw.toUpperCase().split(/[,;\s]+/).filter(Boolean);
         const correctMap: Record<string, 'BENAR' | 'SALAH'> = {};
-        let valid = statements.length >= 1;
+        let hasAllExplicit = statements.length >= 1;
         statements.forEach((st, idx) => {
           const t = tokens[idx];
           if (t === 'B' || t === 'BENAR') correctMap[st.id] = 'BENAR';
           else if (t === 'S' || t === 'SALAH') correctMap[st.id] = 'SALAH';
-          else valid = false;
+          else {
+            correctMap[st.id] = 'BENAR';
+            hasAllExplicit = false;
+          }
         });
+        const valid = statements.length >= 1;
         drafts.push({
           question_type: qType,
           prompt,
@@ -210,7 +253,8 @@ export async function parseQuestionsFromFile(file: File): Promise<ImportedQuesti
           weight,
           audio_max_plays: 2,
           valid,
-          error: valid ? undefined : 'Format Benar/Salah: pernyataan di A., B., ... dan Kunci: B,S,...',
+          key_configured: hasAllExplicit,
+          error: valid ? undefined : 'Minimal harus ada 1 pernyataan (A., B., ...).',
         });
       } else {
         const premises: Array<{ id: string; text: string }> = [];
@@ -235,6 +279,7 @@ export async function parseQuestionsFromFile(file: File): Promise<ImportedQuesti
           weight,
           audio_max_plays: 2,
           valid,
+          key_configured: true,
           error: valid ? undefined : 'Format Menjodohkan: A. Premis | Pasangan',
         });
       }
@@ -705,45 +750,40 @@ function buildStoredZip(entries: Array<{ name: string; content: string }>): Blob
 
 export async function downloadQuestionTemplateDocx(): Promise<void> {
   const paragraphs: Array<{ text: string; bold?: boolean }> = [
-    { text: 'TEMPLATE IMPORT SOAL CBT STANDAR ANBK / AKM (.DOCX)', bold: true },
+    { text: 'TEMPLATE NASKAH SOAL WORD (.DOCX) — CBT SEKOLAH', bold: true },
     {
-      text: 'Petunjuk: Mulai setiap soal dengan nomor (contoh: 1. Teks soal). Baris di atas nomor 1 ini otomatis diabaikan saat import.',
+      text: 'Petunjuk: Cukup tuliskan nomor soal, naskah pertanyaan, dan pilihan jawaban (A–E). Kunci jawaban dan bobot nilai dapat langsung diatur setelah file diunggah.',
     },
     { text: '' },
-    { text: '1. Jika diketahui persamaan linear $2x + 4 = 10$, maka nilai $x$ adalah...', bold: true },
-    { text: 'Tipe: PG_BIASA' },
+    {
+      text: '1. Komponen mesin yang berfungsi mengubah gerakan naik turun piston menjadi gerakan berputar adalah ....',
+      bold: true,
+    },
+    { text: 'A. Katup' },
+    { text: 'B. Poros nok' },
+    { text: 'C. Poros engkol' },
+    { text: 'D. Busi' },
+    { text: 'E. Radiator' },
+    { text: '' },
+    {
+      text: '2. Jika diketahui persamaan linear $2x + 4 = 10$, maka nilai $x$ adalah ....',
+      bold: true,
+    },
     { text: 'A. $2$' },
     { text: 'B. $3$' },
     { text: 'C. $4$' },
     { text: 'D. $5$' },
     { text: 'E. $6$' },
-    { text: 'Kunci: B' },
-    { text: 'Bobot: 2' },
     { text: '' },
-    { text: '2. Manakah bilangan prima di bawah ini? (Pilih lebih dari satu jawaban benar)', bold: true },
-    { text: 'Tipe: PG_KOMPLEKS' },
-    { text: 'A. $2$' },
-    { text: 'B. $4$' },
-    { text: 'C. $5$' },
-    { text: 'D. $9$' },
-    { text: 'E. $11$' },
-    { text: 'Kunci: A,C,E' },
-    { text: 'Bobot: 3' },
-    { text: '' },
-    { text: '3. Evaluasi pernyataan berikut mengenai segitiga siku-siku:', bold: true },
-    { text: 'Tipe: BENAR_SALAH' },
-    { text: 'A. Jumlah sudut dalam segitiga adalah $180^\\circ$.' },
-    { text: 'B. Teorema Pythagoras berlaku untuk semua segitiga sembarang.' },
-    { text: 'C. Sisi miring merupakan sisi terpanjang pada segitiga siku-siku.' },
-    { text: 'Kunci: B,S,B' },
-    { text: 'Bobot: 3' },
-    { text: '' },
-    { text: '4. Pasangkan besaran pokok berikut dengan satuan SI yang tepat:', bold: true },
-    { text: 'Tipe: MENJODOHKAN' },
-    { text: 'A. Massa | Kilogram (kg)' },
-    { text: 'B. Waktu | Sekon (s)' },
-    { text: 'C. Arus Listrik | Ampere (A)' },
-    { text: 'Bobot: 4' },
+    {
+      text: '3. Manakah besaran pokok berikut beserta satuannya dalam Sistem Internasional (SI) yang paling tepat?',
+      bold: true,
+    },
+    { text: 'A. Massa (kg), Panjang (m), Waktu (s)' },
+    { text: 'B. Kecepatan (m/s), Gaya (N), Energi (J)' },
+    { text: 'C. Tekanan (Pa), Volume (m^3), Massa Jenis (kg/m^3)' },
+    { text: 'D. Usaha (J), Daya (W), Momentum (kg.m/s)' },
+    { text: 'E. Percepatan (m/s^2), Muatan Listrik (C), Hambatan (Ohm)' },
   ];
 
   const bodyXml = paragraphs

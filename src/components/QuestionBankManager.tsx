@@ -118,6 +118,7 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
 
   // Bulk weight & import state
   const [massWeight, setMassWeight] = useState('2');
+  const [importMassWeight, setImportMassWeight] = useState('2');
   const [importDrafts, setImportDrafts] = useState<ImportedQuestionDraft[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -517,6 +518,23 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
     await downloadQuestionTemplateDocx();
   };
 
+  const handleApplyImportMassWeight = () => {
+    const w = parseFloat(importMassWeight);
+    if (!Number.isFinite(w) || w <= 0) return;
+    setImportDrafts((prev) => prev.map((d) => ({ ...d, weight: w })));
+  };
+
+  const updateImportDraft = (
+    idx: number,
+    updater: (draft: ImportedQuestionDraft) => ImportedQuestionDraft
+  ) => {
+    setImportDrafts((prev) => prev.map((d, i) => (i === idx ? updater(d) : d)));
+  };
+
+  const removeImportDraft = (idx: number) => {
+    setImportDrafts((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const activePkg = packages.find((p) => p.id === selectedPkgId);
 
   return (
@@ -845,10 +863,13 @@ export const QuestionBankManager: React.FC<QuestionBankManagerProps> = ({
                 <div className="font-semibold text-slate-900">Panduan Format Word (.docx)</div>
                 <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-slate-700">
 {`1. Teks pertanyaan dengan $rumus$
-Tipe: PG_BIASA
-A. Pilihan A   B. Pilihan B
-Kunci: A   Bobot: 2`}
+A. Pilihan A
+B. Pilihan B
+C. Pilihan C   (dst.)`}
                 </pre>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Cukup ketik naskah &amp; pilihan jawaban. Kunci jawaban dan bobot langsung diatur di bawah setelah file diunggah.
+                </p>
               </div>
             </div>
 
@@ -864,6 +885,7 @@ Kunci: A   Bobot: 2`}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) handleUploadImportFile(f);
+                  e.target.value = '';
                 }}
               />
             </label>
@@ -875,37 +897,269 @@ Kunci: A   Bobot: 2`}
             )}
 
             {importDrafts.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                  <span>
-                    Pratinjau Hasil Import: {importDrafts.filter((d) => d.valid).length} valid dari {importDrafts.length} soal
-                  </span>
-                  <button
-                    type="button"
-                    disabled={importBusy || !selectedPkgId || importDrafts.filter((d) => d.valid).length === 0}
-                    onClick={handleCommitImport}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <Check className="h-4 w-4" />
-                    Simpan {importDrafts.filter((d) => d.valid).length} Soal ke Paket
-                  </button>
-                </div>
-                <div className="max-h-96 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-200">
-                  {importDrafts.map((d, idx) => (
-                    <div key={idx} className={`p-3.5 text-xs ${d.valid ? 'bg-white' : 'bg-red-50'}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-slate-700">
-                          #{idx + 1} · {d.question_type} · Bobot {d.weight}
-                        </span>
-                        <span className={d.valid ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
-                          {d.valid ? '✓ Valid' : `✕ ${d.error}`}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-slate-800">
-                        <MathRichText text={d.prompt} />
-                      </div>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-slate-900">
+                      Pratinjau &amp; Atur Kunci / Bobot ({importDrafts.filter((d) => d.valid).length} valid dari {importDrafts.length} soal)
                     </div>
-                  ))}
+                    <div className="text-[11px] text-slate-600">
+                      Klik huruf jawaban (A–E) pada tiap soal untuk menetapkan kunci dan ubah bobot jika diperlukan sebelum menyimpan.
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1">
+                      <span className="text-slate-600">Bobot semua:</span>
+                      <input
+                        type="number"
+                        min="0.5"
+                        step="0.5"
+                        value={importMassWeight}
+                        onChange={(e) => setImportMassWeight(e.target.value)}
+                        className="w-14 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyImportMassWeight}
+                        className="rounded bg-[#1D4ED8] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1e40af]"
+                      >
+                        Terapkan
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={importBusy || !selectedPkgId || importDrafts.filter((d) => d.valid).length === 0}
+                      onClick={handleCommitImport}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Check className="h-4 w-4" />
+                      Simpan {importDrafts.filter((d) => d.valid).length} Soal ke Paket
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-[580px] overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-200">
+                  {importDrafts.map((d, idx) => {
+                    const choiceItems = (d.options as { items?: Array<{ key: string; text: string }> }).items;
+                    const bsStatements = (d.options as { statements?: Array<{ id: string; text: string }> }).statements;
+                    const matchPremises = (d.options as { premises?: Array<{ id: string; text: string }> }).premises;
+                    const matchTargets = (d.options as { matches?: Array<{ id: string; text: string }> }).matches;
+
+                    return (
+                      <div key={idx} className={`p-4 text-xs space-y-3 ${d.valid ? 'bg-white' : 'bg-red-50'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-[#1D4ED8]">Soal #{idx + 1}</span>
+                            {choiceItems ? (
+                              <select
+                                value={d.question_type}
+                                onChange={(e) => {
+                                  const nextType = e.target.value as QuestionType;
+                                  updateImportDraft(idx, (cur) => {
+                                    const firstKey = choiceItems[0]?.key || 'A';
+                                    if (nextType === 'PG_KOMPLEKS') {
+                                      const curSingle = String((cur.answer_key as { correct?: string }).correct || firstKey);
+                                      return {
+                                        ...cur,
+                                        question_type: 'PG_KOMPLEKS',
+                                        answer_key: { correct: [curSingle] },
+                                      };
+                                    }
+                                    const curArr = (cur.answer_key as { correct?: string[] }).correct;
+                                    const picked = Array.isArray(curArr) && curArr[0] ? curArr[0] : firstKey;
+                                    return {
+                                      ...cur,
+                                      question_type: 'PG_BIASA',
+                                      answer_key: { correct: picked },
+                                    };
+                                  });
+                                }}
+                                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700"
+                              >
+                                <option value="PG_BIASA">PG Biasa</option>
+                                <option value="PG_KOMPLEKS">PG Kompleks</option>
+                              </select>
+                            ) : (
+                              <span className="font-mono font-semibold text-slate-600">{d.question_type}</span>
+                            )}
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                              Bobot:
+                              <input
+                                type="number"
+                                min="0.5"
+                                step="0.5"
+                                value={d.weight}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  updateImportDraft(idx, (cur) => ({
+                                    ...cur,
+                                    weight: Number.isFinite(val) && val > 0 ? val : 1,
+                                  }));
+                                }}
+                                className="w-16 rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-xs"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {d.valid ? (
+                              <span
+                                className={`font-semibold ${
+                                  d.key_configured === false ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {d.key_configured === false
+                                  ? '• Siap (Atur Kunci / Bobot)'
+                                  : '✓ Valid & Siap Simpan'}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-red-700">✕ {d.error}</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeImportDraft(idx)}
+                              className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] text-red-600 hover:bg-red-50"
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="text-sm text-slate-900">
+                          <MathRichText text={d.prompt} />
+                        </div>
+
+                        {choiceItems && choiceItems.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {choiceItems.map((opt) => {
+                              const isSelected =
+                                d.question_type === 'PG_KOMPLEKS'
+                                  ? ((d.answer_key as { correct?: string[] }).correct || []).includes(opt.key)
+                                  : (d.answer_key as { correct?: string }).correct === opt.key;
+
+                              return (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  onClick={() =>
+                                    updateImportDraft(idx, (cur) => {
+                                      if (cur.question_type === 'PG_KOMPLEKS') {
+                                        const existing = (cur.answer_key as { correct?: string[] }).correct || [];
+                                        const nextKeys = existing.includes(opt.key)
+                                          ? existing.filter((k) => k !== opt.key)
+                                          : [...existing, opt.key];
+                                        return {
+                                          ...cur,
+                                          answer_key: { correct: nextKeys.length > 0 ? nextKeys : [opt.key] },
+                                          key_configured: true,
+                                        };
+                                      }
+                                      return {
+                                        ...cur,
+                                        answer_key: { correct: opt.key },
+                                        key_configured: true,
+                                      };
+                                    })
+                                  }
+                                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                                    isSelected
+                                      ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                                      : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                                      isSelected
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'border border-slate-300 bg-white text-slate-600'
+                                    }`}
+                                  >
+                                    {opt.key}
+                                  </span>
+                                  <span className="flex-1 text-xs leading-snug">
+                                    <MathRichText text={opt.text} />
+                                  </span>
+                                  {isSelected && (
+                                    <span className="shrink-0 text-[10px] font-bold uppercase text-emerald-700">
+                                      Kunci
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {bsStatements && bsStatements.length > 0 && (
+                          <div className="space-y-1.5">
+                            {bsStatements.map((st) => {
+                              const currentVal =
+                                ((d.answer_key as { correct?: Record<string, 'BENAR' | 'SALAH'> }).correct || {})[
+                                  st.id
+                                ] || 'BENAR';
+                              return (
+                                <div
+                                  key={st.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-1.5"
+                                >
+                                  <span className="text-xs text-slate-800 flex-1">
+                                    <MathRichText text={st.text} />
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    {(['BENAR', 'SALAH'] as const).map((val) => (
+                                      <button
+                                        key={val}
+                                        type="button"
+                                        onClick={() =>
+                                          updateImportDraft(idx, (cur) => ({
+                                            ...cur,
+                                            answer_key: {
+                                              correct: {
+                                                ...((cur.answer_key as { correct?: Record<string, 'BENAR' | 'SALAH'> })
+                                                  .correct || {}),
+                                                [st.id]: val,
+                                              },
+                                            },
+                                            key_configured: true,
+                                          }))
+                                        }
+                                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                          currentVal === val
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'border border-slate-300 bg-white text-slate-600'
+                                        }`}
+                                      >
+                                        {val}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {matchPremises && matchTargets && matchPremises.length > 0 && (
+                          <div className="space-y-1">
+                            {matchPremises.map((pr, pIdx) => (
+                              <div
+                                key={pr.id}
+                                className="flex items-center gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+                              >
+                                <span className="flex-1 text-slate-800">{pr.text}</span>
+                                <span className="text-slate-400">↔</span>
+                                <span className="flex-1 font-medium text-emerald-800">
+                                  {matchTargets[pIdx]?.text || '-'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
