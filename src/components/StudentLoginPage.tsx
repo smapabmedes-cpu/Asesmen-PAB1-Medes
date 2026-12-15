@@ -168,9 +168,22 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
 
       setPendingExam({ sessionToken: exam.session_id, exam });
     } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : 'Gagal memulai sesi ujian di Cloud Firestore.'
-      );
+      let msg = err instanceof Error ? err.message : 'Gagal memulai sesi ujian di Cloud Firestore.';
+      if (msg.startsWith('{') && msg.includes('Missing or insufficient permissions')) {
+        try {
+          const parsed = JSON.parse(msg) as { path?: string; operationType?: string };
+          if (parsed.path && parsed.path.startsWith('exam_sessions/')) {
+            msg =
+              'Sesi ujian untuk NISN ini sudah terhubung dengan akun Google lain. Masuk kembali menggunakan akun Google yang pertama kali dipakai, atau minta Admin/Proktor mereset sesi peserta.';
+          } else {
+            msg =
+              'Akses data ujian ditolak oleh aturan keamanan server. Pastikan akun Google sudah terverifikasi dan paket ujian aktif.';
+          }
+        } catch {
+          // Keep original message
+        }
+      }
+      setSubmitError(msg);
     } finally {
       setSubmitLoading(false);
     }
@@ -445,9 +458,9 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
                     </div>
 
                     {submitError && (
-                      <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                      <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 min-w-0 overflow-hidden">
                         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                        <span>{submitError}</span>
+                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{submitError}</span>
                       </div>
                     )}
 

@@ -250,12 +250,12 @@ service cloud.firestore {
         && data.class_name is string && data.class_name.size() <= 60
         && data.major is string && data.major.size() <= 40
         && data.room is string && data.room.size() <= 60
-        && data.question_order is list && data.question_order.size() <= 250
+        && data.question_order is list && data.question_order.size() <= 500
         && (data.question_order.size() == 0 || data.question_order[0] is string)
-        && data.option_order is map && data.option_order.size() <= 250
-        && data.answers is map && data.answers.size() <= 250
-        && data.doubtful is map && data.doubtful.size() <= 250
-        && data.audio_plays is map && data.audio_plays.size() <= 250
+        && data.option_order is map && data.option_order.size() <= 500
+        && data.answers is map && data.answers.size() <= 500
+        && data.doubtful is map && data.doubtful.size() <= 500
+        && data.audio_plays is map && data.audio_plays.size() <= 500
         && data.violations is number && data.violations >= 0 && data.violations <= 10
         && data.violation_logs is list && data.violation_logs.size() <= 10
         && (data.violation_logs.size() == 0 || data.violation_logs[0] is map)
@@ -307,8 +307,8 @@ service cloud.firestore {
 
     // Teachers (PII isolated to admin or matching verified teacher email)
     match /teachers/{teacherId} {
-      allow get: if isAdmin() || (isVerifiedUser() && existing().email == request.auth.token.email);
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.email == request.auth.token.email);
+      allow get: if isAdmin() || (isVerifiedUser() && resource != null && existing().email.lower() == request.auth.token.email.lower());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.email.lower() == request.auth.token.email.lower());
       allow create: if isAdmin() && isValidId(teacherId) && isValidTeacher(incoming())
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time;
@@ -341,28 +341,28 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && (isAdmin() || (
           isRegisteredTeacher() &&
-          incoming().teacher_email == request.auth.token.email &&
+          incoming().teacher_email.lower() == request.auth.token.email.lower() &&
           exists(/databases/$(database)/documents/exam_packages/$(incoming().package_id)) &&
-          get(/databases/$(database)/documents/exam_packages/$(incoming().package_id)).data.teacher_email == request.auth.token.email
+          get(/databases/$(database)/documents/exam_packages/$(incoming().package_id)).data.teacher_email.lower() == request.auth.token.email.lower()
         ));
       allow update: if isValidId(tokenCode)
         && isValidExamToken(incoming())
-        && (isAdmin() || (isRegisteredTeacher() && existing().teacher_email == request.auth.token.email));
-      allow delete: if isAdmin() || (isRegisteredTeacher() && existing().teacher_email == request.auth.token.email);
+        && (isAdmin() || (isRegisteredTeacher() && existing().teacher_email.lower() == request.auth.token.email.lower()));
+      allow delete: if isAdmin() || (isRegisteredTeacher() && existing().teacher_email.lower() == request.auth.token.email.lower());
     }
 
     // Exam Packages + Questions + Private Answer Keys
     match /exam_packages/{packageId} {
       function isPackageTeacherExisting() {
-        return isRegisteredTeacher() && existing().teacher_email == request.auth.token.email;
+        return isRegisteredTeacher() && resource != null && existing().teacher_email.lower() == request.auth.token.email.lower();
       }
 
-      allow get: if isAdmin() || isPackageTeacherExisting() || (isVerifiedUser() && existing().is_active == true);
-      allow list: if isAdmin() || (isRegisteredTeacher() && resource.data.teacher_email == request.auth.token.email);
+      allow get: if isAdmin() || isPackageTeacherExisting() || (isVerifiedUser() && (resource == null || existing().is_active == true));
+      allow list: if isAdmin() || (isRegisteredTeacher() && resource.data.teacher_email.lower() == request.auth.token.email.lower());
       allow create: if isValidId(packageId) && isValidExamPackage(incoming())
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
-        && (isAdmin() || (isRegisteredTeacher() && incoming().teacher_email == request.auth.token.email));
+        && (isAdmin() || (isRegisteredTeacher() && incoming().teacher_email.lower() == request.auth.token.email.lower()));
       allow update: if isValidId(packageId) && isValidExamPackage(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
@@ -385,7 +385,7 @@ service cloud.firestore {
         function isParentPkgOwner() {
           return isRegisteredTeacher()
             && exists(/databases/$(database)/documents/exam_packages/$(packageId))
-            && parentPkg().teacher_email == request.auth.token.email;
+            && parentPkg().teacher_email.lower() == request.auth.token.email.lower();
         }
 
         allow get: if isValidId(questionId) && (
@@ -417,7 +417,7 @@ service cloud.firestore {
         function isKeyOwner() {
           return isRegisteredTeacher()
             && exists(/databases/$(database)/documents/exam_packages/$(packageId))
-            && parentPkgForKey().teacher_email == request.auth.token.email;
+            && parentPkgForKey().teacher_email.lower() == request.auth.token.email.lower();
         }
 
         allow get: if isValidId(questionId) && (isAdmin() || isKeyOwner());
@@ -439,14 +439,15 @@ service cloud.firestore {
       allow get: if isValidId(sessionId) && (
         isAdmin() ||
         (isVerifiedUser() && (
+          resource == null ||
           existing().ownerUid == request.auth.uid ||
-          (isRegisteredTeacher() && existing().package_teacher_email == request.auth.token.email)
+          (isRegisteredTeacher() && existing().package_teacher_email.lower() == request.auth.token.email.lower())
         ))
       );
       allow list: if isAdmin() || (
         isVerifiedUser() && (
           resource.data.ownerUid == request.auth.uid ||
-          (isRegisteredTeacher() && resource.data.package_teacher_email == request.auth.token.email)
+          (isRegisteredTeacher() && resource.data.package_teacher_email.lower() == request.auth.token.email.lower())
         )
       );
       allow create: if isValidId(sessionId)
@@ -475,7 +476,7 @@ service cloud.firestore {
           isAdmin() ||
           // Tier 1b: Owning teacher grading their own package's session
           (isRegisteredTeacher()
-            && existing().package_teacher_email == request.auth.token.email
+            && existing().package_teacher_email.lower() == request.auth.token.email.lower()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'score', 'max_score', 'correct_count', 'total_questions', 'updatedAt'
             ])
@@ -495,7 +496,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(sessionId) && (
         isAdmin() ||
-        (isRegisteredTeacher() && existing().package_teacher_email == request.auth.token.email)
+        (isRegisteredTeacher() && existing().package_teacher_email.lower() == request.auth.token.email.lower())
       );
     }
   }
