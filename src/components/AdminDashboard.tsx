@@ -604,22 +604,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             mobileMenuOpen
               ? 'fixed inset-y-0 left-0 z-40 flex w-64 shadow-xl'
               : 'hidden sm:flex sm:w-60 md:w-64'
-          } shrink-0 flex-col justify-between border-r border-slate-200 bg-white`}
+          } shrink-0 flex-col justify-between border-r border-slate-800 bg-[#0B162C] text-white`}
         >
           <div className="flex-1 overflow-y-auto">
-            <div className="px-5 pt-5 pb-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="px-5 pt-5 pb-4 border-b border-slate-800 flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#3B82F6]">
                   ADMIN FULL AKSES
                 </div>
-                <div className="mt-0.5 text-sm font-bold text-slate-900">
+                <div className="mt-0.5 text-sm font-bold text-white">
                   Administrator Sekolah
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="sm:hidden p-1 text-slate-400 hover:text-slate-700"
+                className="sm:hidden p-1 text-slate-400 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -636,7 +636,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`w-full flex items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-colors text-left ${
                         active
                           ? 'bg-[#1D4ED8] text-white font-semibold'
-                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
                       }`}
                     >
                       {item.icon}
@@ -645,7 +645,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     {/* Indented Left Sub-menu for Hasil Akhir Ujian */}
                     {item.id === 'RESULTS' && active && (
-                      <div className="mt-1 ml-5 pl-3 border-l border-slate-200 flex flex-col gap-1">
+                      <div className="mt-1 ml-5 pl-3 border-l border-slate-700 flex flex-col gap-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -654,8 +654,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }}
                           className={`w-full rounded-md px-3 py-1.5 text-xs text-left transition-colors ${
                             resultsSubTab === 'REKAP'
-                              ? 'bg-blue-50 font-semibold text-[#1D4ED8]'
-                              : 'text-slate-600 hover:bg-slate-100'
+                              ? 'bg-[#3B82F6]/20 font-semibold text-blue-300'
+                              : 'text-slate-300 hover:bg-white/10 hover:text-white'
                           }`}
                         >
                           Rekap Nilai
@@ -668,8 +668,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }}
                           className={`w-full rounded-md px-3 py-1.5 text-xs text-left transition-colors ${
                             resultsSubTab === 'ANALISIS'
-                              ? 'bg-blue-50 font-semibold text-[#1D4ED8]'
-                              : 'text-slate-600 hover:bg-slate-100'
+                              ? 'bg-[#3B82F6]/20 font-semibold text-blue-300'
+                              : 'text-slate-300 hover:bg-white/10 hover:text-white'
                           }`}
                         >
                           Analisis Butir Soal
@@ -682,13 +682,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </nav>
           </div>
 
-          {/* Sidebar Bottom Actions matching reference screenshot */}
-          <div className="border-t border-slate-200 p-3 space-y-2 bg-white">
+          {/* Sidebar Bottom Actions */}
+          <div className="border-t border-slate-800 p-3 space-y-2 bg-[#0B162C]">
             <button
               type="button"
               disabled={seedBusy}
               onClick={handleLoadDemoData}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50/40 px-3 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50 disabled:opacity-60 whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-blue-400/30 bg-[#1D4ED8]/20 px-3 py-2 text-xs font-semibold text-blue-200 hover:bg-[#1D4ED8]/35 hover:text-white disabled:opacity-60 whitespace-nowrap transition-colors"
             >
               <Database className="h-3.5 w-3.5" />
               {seedBusy ? 'Memuat...' : 'Muat Data Contoh'}
@@ -696,7 +696,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/40 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25 hover:text-white whitespace-nowrap transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
               Keluar / Logout
