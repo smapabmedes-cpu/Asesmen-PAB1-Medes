@@ -507,7 +507,7 @@ export const StudentExamView: React.FC<StudentExamViewProps> = ({
               src={logoSrc}
               alt={activeSchool.school_name}
               referrerPolicy="no-referrer"
-              className="h-9 w-9 rounded bg-white object-contain p-0.5 shrink-0"
+              className="h-11 w-11 rounded bg-white object-contain p-0.5 shrink-0"
             />
             <div className="min-w-0">
               <div className="font-display text-sm font-bold truncate">

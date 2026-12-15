@@ -101,23 +101,22 @@ export const PrintDocumentsView: React.FC<PrintDocumentsViewProps> = ({
             </select>
           </div>
 
-          <div>
-            <label className="text-slate-500 mr-1.5">Paket / Mapel:</label>
-            <select
-              value={selectedPkgId}
-              onChange={(e) => setSelectedPkgId(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              {packages.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.subject} ({p.token})
-                </option>
-              ))}
-            </select>
-          </div>
-
           {docType === 'DAFTAR_HADIR' && (
             <>
+              <div>
+                <label className="text-slate-500 mr-1.5">Paket / Mapel:</label>
+                <select
+                  value={selectedPkgId}
+                  onChange={(e) => setSelectedPkgId(e.target.value)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                >
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.subject} ({p.token})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <input
                 type="text"
                 value={examDate}
@@ -155,61 +154,63 @@ export const PrintDocumentsView: React.FC<PrintDocumentsViewProps> = ({
                     key={st.id}
                     className="print-avoid-break rounded border-2 border-slate-900 p-3.5 text-slate-900 bg-white"
                   >
-                    <div className="flex items-center gap-2.5 border-b-2 border-slate-900 pb-2">
+                    <div className="flex items-center gap-3 border-b-2 border-slate-900 pb-2.5">
                       <img
                         src={logoSrc}
                         alt={school.school_name}
                         referrerPolicy="no-referrer"
-                        className="h-10 w-10 object-contain shrink-0"
+                        className="h-14 w-14 object-contain shrink-0"
                       />
                       <div className="min-w-0 flex-1 text-center">
-                        <div className="text-[11px] font-bold uppercase tracking-wide">
+                        <div className="text-xs font-bold uppercase tracking-wide leading-tight">
                           {school.school_name}
                         </div>
-                        <div className="text-[10px] font-semibold text-slate-700">
+                        <div className="text-[10px] font-semibold text-slate-700 mt-0.5">
                           KARTU PESERTA ASESMEN BERBASIS KOMPUTER
                         </div>
                       </div>
+                      <div className="w-10 shrink-0 hidden sm:block" aria-hidden="true" />
                     </div>
 
-                    <table className="mt-2.5 w-full text-[11px] leading-snug">
-                      <tbody>
-                        <tr>
-                          <td className="w-28 py-0.5 text-slate-600">No. Peserta</td>
-                          <td className="py-0.5 font-mono font-bold">: {participantNo}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-0.5 text-slate-600">NISN</td>
-                          <td className="py-0.5 font-mono font-semibold">: {st.nisn}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-0.5 text-slate-600">Nama Peserta</td>
-                          <td className="py-0.5 font-bold uppercase">: {st.full_name}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-0.5 text-slate-600">Kelas / Jurusan</td>
-                          <td className="py-0.5">
-                            : {st.class_name} ({st.major})
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-0.5 text-slate-600">Ruang / Sesi</td>
-                          <td className="py-0.5 font-semibold">
-                            : {st.room} · {st.session_shift}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-0.5 text-slate-600">Token Aktif</td>
-                          <td className="py-0.5 font-mono font-bold">
-                            : {selectedPkg?.token || school.default_token}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <div className="mt-2.5 flex items-start justify-between gap-3">
+                      <table className="flex-1 min-w-0 text-[11px] leading-snug">
+                        <tbody>
+                          <tr>
+                            <td className="w-24 py-0.5 text-slate-600 align-top">No. Peserta</td>
+                            <td className="py-0.5 font-mono font-bold align-top">: {participantNo}</td>
+                          </tr>
+                          <tr>
+                            <td className="py-0.5 text-slate-600 align-top">NISN</td>
+                            <td className="py-0.5 font-mono font-semibold align-top">: {st.nisn}</td>
+                          </tr>
+                          <tr>
+                            <td className="py-0.5 text-slate-600 align-top">Nama Peserta</td>
+                            <td className="py-0.5 font-bold uppercase align-top">: {st.full_name}</td>
+                          </tr>
+                          <tr>
+                            <td className="py-0.5 text-slate-600 align-top">Kelas / Jurusan</td>
+                            <td className="py-0.5 align-top">
+                              : {st.class_name} ({st.major})
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-0.5 text-slate-600 align-top">Ruang / Sesi</td>
+                            <td className="py-0.5 font-semibold align-top">
+                              : {st.room} · {st.session_shift}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+
+                      <div className="w-[2cm] h-[3cm] shrink-0 border border-slate-500 flex flex-col items-center justify-center text-[9px] leading-tight text-slate-500 text-center bg-slate-50/40">
+                        <span>Pas Foto</span>
+                        <span className="font-semibold">2 × 3 cm</span>
+                      </div>
+                    </div>
 
                     <div className="mt-3 flex items-end justify-between border-t border-slate-300 pt-2 text-[10px]">
-                      <div className="h-12 w-10 border border-slate-400 flex items-center justify-center text-[9px] text-slate-400">
-                        Foto 3x4
+                      <div className="text-[9px] text-slate-500 italic">
+                        Token ujian dibagikan pengawas ruang
                       </div>
                       <div className="text-right">
                         <div>Kepala Sekolah / Panitia</div>
@@ -229,7 +230,7 @@ export const PrintDocumentsView: React.FC<PrintDocumentsViewProps> = ({
               src={logoSrc}
               alt={school.school_name}
               referrerPolicy="no-referrer"
-              className="h-14 w-14 object-contain shrink-0"
+              className="h-16 w-16 object-contain shrink-0"
             />
             <div className="flex-1 text-center">
               <div className="text-base font-bold uppercase">{school.school_name}</div>

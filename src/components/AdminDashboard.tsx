@@ -564,7 +564,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               src={logoSrc}
               alt={school.school_name}
               referrerPolicy="no-referrer"
-              className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
+              className="h-12 w-12 rounded-lg border border-slate-200 bg-white object-contain p-0.5 shrink-0"
             />
             <div className="min-w-0">
               <div className="font-display text-sm sm:text-base font-extrabold uppercase tracking-tight text-slate-900 truncate">
