@@ -479,7 +479,7 @@ export const StudentLoginPage: React.FC<StudentLoginPageProps> = ({
               </div>
 
               <div className="mt-8 border-t border-slate-100 pt-4 flex items-center justify-between text-xs text-slate-400">
-                <span>Uji Coba: NISN 0081234501 · Token {school.default_token}</span>
+                <span>CopyRight@MGstation&apos;2026</span>
                 <span>CBT Assessment System</span>
               </div>
             </div>
